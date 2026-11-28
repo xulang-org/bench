@@ -1,0 +1,48 @@
+@main
+
+#hash/crc32
+
+fn make_buf(n int, seed int) string {
+    $out := make_string(n)
+    $i := 0
+    while i < n {
+        out[i] = ((i * 53 + seed) ^ (i >> 3)) & 255
+        i += 1
+    }
+    << out
+}
+
+fn main() int {
+    b64 := make_buf(64, 3)
+    b512 := make_buf(512, 11)
+    b4k := make_buf(4096, 29)
+    b16k := make_buf(16384, 47)
+
+    tab_ieee := crc32.make_table(crc32.IEEE)
+    tab_cast := crc32.make_table(crc32.CASTAGNOLI)
+
+    $total := 0
+    $i := 0
+    while i < 120 {
+        c1 := crc32.checksum_ieee(&b64) & 4294967295
+        c2 := crc32.checksum_castagnoli(&b512) & 4294967295
+        c3 := crc32.checksum_ieee(&b4k) & 4294967295
+        c4 := crc32.checksum_castagnoli(&b4k) & 4294967295
+        c5 := crc32.checksum_ieee(&b16k) & 4294967295
+        c6 := crc32.checksum(&b16k, &tab_cast) & 4294967295
+
+        $inc := crc32.update(&tab_ieee, 0, &b512)
+        inc = crc32.update(&tab_ieee, inc, &b4k)
+        c7 := inc & 4294967295
+
+        $dig := crc32.new_ieee()
+        dig.write(&b64)
+        dig.write(&b512)
+        c8 := dig.sum() & 4294967295
+
+        total = (total + (c1 ^ c2 ^ c3 ^ c4 ^ c5 ^ c6 ^ c7 ^ c8)) & 1152921504606846975
+        i += 1
+    }
+    println(total)
+    << 0
+}

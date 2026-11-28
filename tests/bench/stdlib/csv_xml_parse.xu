@@ -1,0 +1,97 @@
+@main
+
+#encoding/csv
+#encoding/xml
+#strconv
+
+fn build_csv(rows int) string {
+    $out := "id,name,region,note,score\n"
+    $i := 0
+    while i < rows {
+        s := strconv.itoa(i)
+        sc := strconv.itoa((i * 19 + 5) % 1000)
+        out.push_str(s)
+        out.push_str(",\"item, \"\"quoted\"\" #")
+        out.push_str(s)
+        out.push_str("\",us-east,alpha-beta,")
+        out.push_str(sc)
+        out.push_byte(10)
+        i += 1
+    }
+    << out
+}
+
+fn build_xml(items int) string {
+    $out := "<?xml version=\"1.0\"?><catalog env=\"prod\"><!-- bench -->"
+    $i := 0
+    while i < items {
+        s := strconv.itoa(i)
+        sc := strconv.itoa((i * 23 + 7) % 1000)
+        out.push_str("<item id=\"")
+        out.push_str(s)
+        out.push_str("\" kind=\"A&amp;B\"><title>Entry &lt;")
+        out.push_str(s)
+        out.push_str("&gt;</title><score>")
+        out.push_str(sc)
+        out.push_str("</score><flag enabled=\"true\"/></item>")
+        i += 1
+    }
+    out.push_str("</catalog>")
+    << out
+}
+
+fn parse_xml_tokens(src &string) int {
+    $xd := xml.new_decoder(src)
+    $acc := 0
+    while true {
+        tok := xd.token() >>> (err) {
+            if err.msg() != "EOF" {
+                << -1
+            }
+            << acc
+        }
+        acc += tok.kind + tok.name.len + tok.text.len + tok.keys.len
+        $j := 0
+        while j < tok.vals.len {
+            acc += tok.vals[j].len
+            j += 1
+        }
+    }
+    << acc
+}
+
+fn main() int {
+    csv_doc := build_csv(40)
+    xml_doc := build_xml(40)
+
+    $total := 0
+    $i := 0
+    while i < 80 {
+        $cr := csv.new_reader(csv_doc + "")
+        rows := cr.read_all() >>> (err) {
+            println("csv")
+            << 1
+        }
+        total += rows.len
+        $r := 0
+        while r < rows.len {
+            row := &rows[r]
+            $c := 0
+            while c < row.len {
+                total += row[c].len
+                c += 1
+            }
+            r += 1
+        }
+
+        xsum := parse_xml_tokens(&xml_doc)
+        if xsum < 0 {
+            println("xml")
+            << 1
+        }
+        total += xsum
+        i += 1
+    }
+    println(total)
+    << 0
+}
