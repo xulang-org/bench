@@ -344,10 +344,35 @@ TRANSIENT_RETRY_ATTEMPTS = 2
 TRANSIENT_RETRY_COOLDOWN_S = 10.0
 
 
-def is_transient_run_failure(message: str) -> bool:
+def run_failure_diagnostic(message: str) -> str:
+    """Return the measured program's own diagnostic from a run failure.
+
+    A failed run reports ``run failed <path>: <diagnostic>``. The path may
+    contain a drive colon, so the diagnostic is taken from the end of the
+    message, and an empty diagnostic means the program died without saying
+    anything.
+    """
+    text = message.rstrip("\n")
+    if not text.startswith("run failed ") and not text.startswith("curve run failed "):
+        return text
+    if text.endswith(": "):
+        return ""
+    separator, _, tail = text.rpartition(": ")
+    return tail if separator else text
+
+
+def is_transient_run_failure(message: str, *, loopback_workload: bool = False) -> bool:
     """True for transport failures that a later attempt can clear."""
     lowered = message.lower()
-    return any(marker in lowered for marker in TRANSIENT_RUN_MARKERS)
+    if any(marker in lowered for marker in TRANSIENT_RUN_MARKERS):
+        return True
+    # A socket-heavy workload can also die without any diagnostic when the
+    # Windows transport stack gives up under TIME_WAIT pressure, so the run
+    # leaves no message to classify. Only socket workloads get that leniency;
+    # a silent death anywhere else stays a hard failure.
+    if loopback_workload and not run_failure_diagnostic(message).strip():
+        return True
+    return False
 
 
 def timed_runs(
@@ -929,7 +954,9 @@ def main():
                 )
                 break
             except (SystemExit, RuntimeError) as e:
-                if attempt < TRANSIENT_RETRY_ATTEMPTS and is_transient_run_failure(str(e)):
+                if attempt < TRANSIENT_RETRY_ATTEMPTS and is_transient_run_failure(
+                    str(e), loopback_workload=bool(BY_NAME[bench].loopback_connections)
+                ):
                     log(
                         f"{name:<22} {bench:<14} transient failure, retrying "
                         f"({attempt + 1}/{TRANSIENT_RETRY_ATTEMPTS}): {e}"
