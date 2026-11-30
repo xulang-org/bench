@@ -325,6 +325,56 @@ def run(cmd, **kw):
         return _CmdResult(stdout="", stderr=str(e), returncode=1)
 
 
+# Runner-level transport failures must not invalidate a whole shard. A Windows
+# runner can exhaust the loopback socket buffer or the ephemeral port table
+# between measurement rounds, and the implementation under test then dies with
+# WSAENOBUFS/WSAEADDRINUSE before it produces a sample. Those failures are
+# cleared by the capacity cooldown, so they are retried; every other failure
+# is reported and fails the shard exactly as before.
+TRANSIENT_RUN_MARKERS = (
+    "os error 10055",  # WSAENOBUFS: socket buffer or accept queue exhausted
+    "os error 10048",  # WSAEADDRINUSE: local port already assigned
+    "os error 10054",  # WSAECONNRESET: connection reset by peer
+    "lacked sufficient buffer space",
+    "queue was full",
+    "connection reset by peer",
+    "connection aborted",
+)
+TRANSIENT_RETRY_ATTEMPTS = 2
+TRANSIENT_RETRY_COOLDOWN_S = 10.0
+
+
+def run_failure_diagnostic(message: str) -> str:
+    """Return the measured program's own diagnostic from a run failure.
+
+    A failed run reports ``run failed <path>: <diagnostic>``. The path may
+    contain a drive colon, so the diagnostic is taken from the end of the
+    message, and an empty diagnostic means the program died without saying
+    anything.
+    """
+    text = message.rstrip("\n")
+    if not text.startswith("run failed ") and not text.startswith("curve run failed "):
+        return text
+    if text.endswith(": "):
+        return ""
+    separator, _, tail = text.rpartition(": ")
+    return tail if separator else text
+
+
+def is_transient_run_failure(message: str, *, loopback_workload: bool = False) -> bool:
+    """True for transport failures that a later attempt can clear."""
+    lowered = message.lower()
+    if any(marker in lowered for marker in TRANSIENT_RUN_MARKERS):
+        return True
+    # A socket-heavy workload can also die without any diagnostic when the
+    # Windows transport stack gives up under TIME_WAIT pressure, so the run
+    # leaves no message to classify. Only socket workloads get that leniency;
+    # a silent death anywhere else stays a hard failure.
+    if loopback_workload and not run_failure_diagnostic(message).strip():
+        return True
+    return False
+
+
 def timed_runs(
     path: str,
     n: int,
@@ -890,23 +940,37 @@ def main():
             # newly optimized product build. Allow ordinary runner jitter;
             # the timeout detects hangs, while stdout checks detect errors.
             timeout = max(xu_base_s[bench] * 5.0, 30.0)
-        try:
-            st = timed_runs(
-                str(out_bin),
-                args.iters,
-                discard_first=args.discard_first,
-                sample_interval_s=sample_s,
-                timeout_s=timeout,
-                cwd=run_dirs[bench],
-                before_run=(lambda: wait_for_loopback_capacity(BY_NAME[bench].loopback_connections)) if BY_NAME[bench].loopback_connections else None,
-            )
-        except (SystemExit, RuntimeError) as e:
-            log(
-                f"{name:<22} {bench:<14} {'FAIL':>8} {'':>8} "
-                f"{'':>8} {'':>8} {sz:10d}  {e}"
-            )
-            fail_mismatch = True
-            record(name, bench, 'measurement_failed' if isinstance(e, RuntimeError) else 'run_failed', error=str(e))
+        st = None
+        for attempt in range(TRANSIENT_RETRY_ATTEMPTS + 1):
+            try:
+                st = timed_runs(
+                    str(out_bin),
+                    args.iters,
+                    discard_first=args.discard_first,
+                    sample_interval_s=sample_s,
+                    timeout_s=timeout,
+                    cwd=run_dirs[bench],
+                    before_run=(lambda: wait_for_loopback_capacity(BY_NAME[bench].loopback_connections)) if BY_NAME[bench].loopback_connections else None,
+                )
+                break
+            except (SystemExit, RuntimeError) as e:
+                if attempt < TRANSIENT_RETRY_ATTEMPTS and is_transient_run_failure(
+                    str(e), loopback_workload=bool(BY_NAME[bench].loopback_connections)
+                ):
+                    log(
+                        f"{name:<22} {bench:<14} transient failure, retrying "
+                        f"({attempt + 1}/{TRANSIENT_RETRY_ATTEMPTS}): {e}"
+                    )
+                    time.sleep(TRANSIENT_RETRY_COOLDOWN_S)
+                    continue
+                log(
+                    f"{name:<22} {bench:<14} {'FAIL':>8} {'':>8} "
+                    f"{'':>8} {'':>8} {sz:10d}  {e}"
+                )
+                fail_mismatch = True
+                record(name, bench, 'measurement_failed' if isinstance(e, RuntimeError) else 'run_failed', error=str(e))
+                break
+        if st is None:
             continue
         if name == XU_BASE:
             xu_base_s[bench] = st.med_s
