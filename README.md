@@ -57,6 +57,8 @@ RSS 表头标明实际采样协议。编译器提供 `--timings` 时，报告显
 - [数据库与存储检索 6 题](tests/bench/storage/README.md)：`btree_index`、`lsm_compaction`、`bm25_search`、`sql_query_exec`、`consistent_hash`、`wal_log_recovery`（5 语言端口）；
 - [系统编程与工具链 6 题](tests/bench/systems/README.md)：`expr_bytecode_vm`、`myers_diff`、`slab_allocator`、`timing_wheel`、`lz4_block_codec`、`utf8_text_norm`（5 语言端口）；
 - [图形物理、AI/量化、现代密码与并发流水线 8 题](tests/bench/graphics_ai/README.md)：`raytrace_sphere`、`image_sobel_blur`、`physics_collision`、`mlp_inference`、`kmeans_cluster`、`order_book_match`、`x25519_dh`（5 语言端口），以及 `parallel_mapreduce`（Go / Rust）。
+
+此外，`tests/bench/stdlib/` 提供 14 项确定性标准库效率基准（由 `scripts/bench_stdlib.py` 驱动）：`file_rw`、`filepath_ops`、`io_buffer`、`rand_read`、`strings_io`、`time_rand`，以及覆盖编解码、密码学、同步与正则热路径的 `compress_flate_gzip`、`crypto_aead_kdf`、`csv_xml_parse`、`hash_crc32`、`json_codec`、`regexp_match`、`strconv_float`、`sync_rwmutex_map`。
 [Osprey 24 题](tests/bench/osprey/README.md) 保持上游原始工作量与 MIT 来源，各题提供 Xu / Go / C / Rust / Swift 端口；C 主机横测在缺少 Clang 时使用 GCC。
 
 `http_concurrent` 使用 16 个 worker，各执行 200 次自环回 HTTP 请求。

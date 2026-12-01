@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: xulang-org/xu
-          ref: 7813e2498e30ee79aa1bf515eb9c2efc06c0c93d
+          ref: 17b00304cc8526ef4487c1722eab8833b696f08b
           path: xu
       - uses: actions/setup-python@v7
         with:

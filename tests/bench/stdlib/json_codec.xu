@@ -1,0 +1,77 @@
+@main
+
+#encoding/json
+#strconv
+
+fn build_payload(items_count int) string {
+    $out := "{\"service\":\"bench\",\"version\":2,\"active\":true,\"items\":["
+    $i := 0
+    while i < items_count {
+        if i > 0 {
+            out.push_byte(44)
+        }
+        s := strconv.itoa(i)
+        v := strconv.itoa((i * 17 + 3) % 1000)
+        $ok_str := "true"
+        if (i % 3) == 0 {
+            ok_str = "false"
+        }
+        out.push_str("{\"id\":")
+        out.push_str(s)
+        out.push_str(",\"name\":\"item-\\u0041-")
+        out.push_str(s)
+        out.push_str("\\n\\\"q\\\"\",\"ok\":")
+        out.push_str(ok_str)
+        out.push_str(",\"meta\":{\"score\":")
+        out.push_str(v)
+        out.push_str(",\"ratio\":1.25,\"note\":null},\"tags\":[\"alpha\",\"beta-")
+        out.push_str(s)
+        out.push_str("\",\"gamma\"]}")
+        i += 1
+    }
+    out.push_str("]}")
+    << out
+}
+
+fn main() int {
+    payload := build_payload(24)
+    $total := 0
+    $i := 0
+    while i < 160 {
+        d := json.parse(&payload)
+        if !d.ok() {
+            println("json parse failed")
+            << 1
+        }
+        root := d.root()
+        items := d.get(root, "items")
+        cnt := d.count(items)
+        total += cnt
+        $j := 0
+        while j < cnt {
+            elem := d.at(items, j)
+            id_n := d.get(elem, "id")
+            ok_n := d.get(elem, "ok")
+            meta_n := d.get(elem, "meta")
+            score_n := d.get(meta_n, "score")
+            name_n := d.get(elem, "name")
+            id_val := d.as_int(id_n) >>> (err) { << 1 }
+            score_val := d.as_int(score_n) >>> (err) { << 1 }
+            name_val := d.as_string(name_n) >>> (err) { << 1 }
+            ok_val := d.as_bool(ok_n) >>> (err) { << 1 }
+            total += id_val + score_val + name_val.len
+            if ok_val {
+                total += 1
+            }
+            j += 1
+        }
+        encoded := d.to_json()
+        total += encoded.len
+        if encoded.len > 0 {
+            total += (encoded[0] & 255) + (encoded[encoded.len - 1] & 255)
+        }
+        i += 1
+    }
+    println(total)
+    << 0
+}
