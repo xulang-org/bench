@@ -38,13 +38,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bench_crosslang import (  # noqa: E402
     BENCHES,
+    CARGO_REGEX_BENCHES,
     COMPILE_ITERS,
+    PCRE2_BENCHES,
     RunStats,
     _curve_slug,
+    c_compile_argv,
     c_link_flags,
+    cargo_rust_compile_argv,
     cross_src,
+    has_cargo_for,
     median,
     parse_benches,
+    pcre2_compile_flags,
     peer_sources,
     swift_link_flags,
     ver_line,
@@ -235,7 +241,10 @@ def xu_compile_argv(compiler: Path, src: Path, opt: int, out: Path,
 
 
 def clang_compile_argv(clang: str, src: Path, opt: int, out: Path) -> list[str]:
-    return [clang, f"-O{opt}", "-o", str(out), str(src), *c_link_flags()]
+    argv = c_compile_argv(clang, src, [f"-O{opt}"], out)
+    if argv is None:
+        return [clang, f"-O{opt}", "-o", str(out), str(src), *c_link_flags()]
+    return argv
 
 
 def go_compile_argv(go: str, src: Path, opt: int, out: Path) -> list[str]:
@@ -246,6 +255,10 @@ def go_compile_argv(go: str, src: Path, opt: int, out: Path) -> list[str]:
 
 
 def rustc_compile_argv(rustc: str, src: Path, opt: int, out: Path) -> list[str]:
+    if src.stem in CARGO_REGEX_BENCHES:
+        argv = cargo_rust_compile_argv(rustc, src, opt, out)
+        if argv is not None:
+            return argv
     return [rustc, "-C", f"opt-level={opt}", "-o", str(out), str(src)]
 
 
@@ -680,6 +693,12 @@ def main() -> int:
             opts: tuple[int, ...],
         ) -> None:
             if tool is None or lang not in bench.langs:
+                return
+            if lang == "c" and bench.name in PCRE2_BENCHES and pcre2_compile_flags() is None:
+                log(f"  skip {impl} {bench.name}: libpcre2-8 unavailable")
+                return
+            if lang == "rs" and bench.name in CARGO_REGEX_BENCHES and not has_cargo_for(tool):
+                log(f"  skip {impl} {bench.name}: cargo unavailable")
                 return
             src = cross_src(bench.name, ext)
             if not src.is_file():

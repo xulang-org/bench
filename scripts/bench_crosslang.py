@@ -18,9 +18,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -106,6 +108,106 @@ def swift_link_flags() -> list[str]:
     return ["-Xlinker", "-lm"] if sys.platform.startswith("linux") else []
 
 
+PCRE2_BENCHES = frozenset({"regexp_log_ops", "regexp_search_cap"})
+CARGO_REGEX_BENCHES = frozenset({"regexp_log_ops", "regexp_search_cap"})
+CARGO_REGEX_MANIFEST = CROSS / "cargo_regex" / "Cargo.toml"
+CARGO_PEER_HELPER = BENCH_ROOT / "scripts" / "build_cargo_peer.py"
+
+
+@functools.lru_cache(maxsize=1)
+def pcre2_compile_flags() -> tuple[list[str], list[str]] | None:
+    """Resolve C compiler and linker flags for libpcre2-8, or None if unavailable."""
+    env_cf = os.environ.get("PCRE2_CFLAGS")
+    env_ld = os.environ.get("PCRE2_LDFLAGS")
+    if env_cf is not None or env_ld is not None:
+        cf = shlex.split(env_cf or "")
+        ld = shlex.split(env_ld or "")
+        if ld or cf:
+            return cf, ld
+
+    pkg_cfg = shutil.which("pkg-config")
+    if pkg_cfg:
+        cf_p = run([pkg_cfg, "--cflags", "libpcre2-8"])
+        ld_p = run([pkg_cfg, "--libs", "libpcre2-8"])
+        if cf_p.returncode == 0 and ld_p.returncode == 0 and ld_p.stdout.strip():
+            return shlex.split(cf_p.stdout), shlex.split(ld_p.stdout)
+
+    p2cfg = shutil.which("pcre2-config")
+    if p2cfg:
+        cf_p = run([p2cfg, "--cflags"])
+        ld_p = run([p2cfg, "--libs8"])
+        if cf_p.returncode == 0 and ld_p.returncode == 0 and ld_p.stdout.strip():
+            return shlex.split(cf_p.stdout), shlex.split(ld_p.stdout)
+
+    if sys.platform == "darwin":
+        for prefix in (Path("/opt/homebrew/opt/pcre2"), Path("/usr/local/opt/pcre2")):
+            if (prefix / "include" / "pcre2.h").is_file() and (prefix / "lib").is_dir():
+                return [f"-I{prefix / 'include'}"], [f"-L{prefix / 'lib'}", "-lpcre2-8"]
+    elif sys.platform.startswith("linux"):
+        if Path("/usr/include/pcre2.h").is_file() or Path("/usr/local/include/pcre2.h").is_file():
+            return [], ["-lpcre2-8"]
+    return None
+
+
+def has_cargo_for(rustc_bin: str | None = None) -> bool:
+    if rustc_bin:
+        sibling = Path(rustc_bin).parent / ("cargo.exe" if sys.platform == "win32" else "cargo")
+        if sibling.is_file():
+            return True
+    return shutil.which("cargo") is not None
+
+
+def c_compile_argv(
+    c_name: str,
+    src: Path,
+    flags: list[str],
+    out: Path,
+    *,
+    clang_arch_flags: list[str] | None = None,
+) -> list[str] | None:
+    cf: list[str] = []
+    ld = list(c_link_flags())
+    if src.stem in PCRE2_BENCHES:
+        resolved = pcre2_compile_flags()
+        if resolved is None:
+            return None
+        p_cf, p_ld = resolved
+        cf.extend(p_cf)
+        ld.extend(p_ld)
+    return [c_name, *(clang_arch_flags or []), *flags, *cf, "-o", str(out), str(src), *ld]
+
+
+def cargo_rust_compile_argv(
+    rustc_bin: str | None,
+    src: Path,
+    opt: int,
+    out: Path,
+    *,
+    target_dir: Path | None = None,
+) -> list[str] | None:
+    if not has_cargo_for(rustc_bin):
+        return None
+    prof = f"o{max(0, min(3, opt))}"
+    tdir = target_dir or (out.parent / "cargo_regex_target")
+    argv = [
+        sys.executable,
+        str(CARGO_PEER_HELPER),
+        "--manifest",
+        str(CARGO_REGEX_MANIFEST),
+        "--target-dir",
+        str(tdir),
+        "--profile",
+        prof,
+        "--bin",
+        src.stem,
+        "--out",
+        str(out),
+    ]
+    if rustc_bin:
+        argv.extend(["--rustc-bin", rustc_bin])
+    return argv
+
+
 def select_c_compiler(explicit: str | None, target: str | None) -> str:
     # Apple cross-target flags require Clang; host builds may use GCC.
     name = explicit or ("clang" if target or which("clang") else "gcc")
@@ -159,6 +261,7 @@ class Bench:
 
 CORE = ("go", "c", "rs", "swift")
 APPLE_CRYPTO = CORE if sys.platform == "darwin" else ("go", "c", "rs")
+STDLIB_REGEX = CORE if sys.platform == "darwin" else ("go", "c", "rs")
 
 BENCHES: list[Bench] = [
     Bench("startup", "", "进程启动/空 main", CORE),
@@ -306,6 +409,8 @@ BENCHES: list[Bench] = [
     Bench("order_book_match", "161133\n760872136\n", "金融限价订单簿价格-时间优先撮合与 O(1) 撤单(25万事件)", CORE),
     Bench("x25519_dh", "100\nb1a5a73158904c020866c13939dd7e1aa26852ee1d2609c92e5a8f1debe2150a\n", "RFC 7748 Curve25519 / X25519 蒙哥马利阶梯密钥交换(100轮)", CORE),
     Bench("parallel_mapreduce", "8388608\n317365354\n", "8 Worker 并发 MapReduce 通道扇出/归约流水线(64分片×13万条)", ("go", "rs")),
+    Bench("regexp_log_ops", "346800\n5826000\n", "标准库正则日志提取、切分与分组替换(1200轮×36行)", STDLIB_REGEX),
+    Bench("regexp_search_cap", "140000\n1868800\n", "标准库正则大文本预过滤、多组捕获与Unicode匹配", STDLIB_REGEX),
 ]
 
 BY_NAME = {b.name: b for b in BENCHES}
@@ -576,6 +681,8 @@ SHARD_WEIGHTS: dict[str, int] = {
     "order_book_match": 2,
     "x25519_dh": 2,
     "parallel_mapreduce": 2,
+    "regexp_log_ops": 2,
+    "regexp_search_cap": 2,
 }
 
 
@@ -853,40 +960,42 @@ def main():
             )
         if "c" in langs and tools["cc"]:
             src = cross_src(bench.name, "c")
-            if args.full or (want_debug_peers and bench.xu_opt_matrix):
-                out0 = tmp / f"c_{bench.name}_o0{ext}"
-                add(
-                    f"{c_name} -O0",
-                    bench.name,
-                    [c_name, *clang_arch_flags, "-O0", "-o", str(out0), str(src), *c_link_flags()],
-                    out0,
-                )
-            for _level, label, flags, tag in c_levels:
-                out = tmp / f"c_{bench.name}_{tag}{ext}"
-                add(
-                    label,
-                    bench.name,
-                    [c_name, *clang_arch_flags, *flags, "-o", str(out), str(src), *c_link_flags()],
-                    out,
-                )
+            if bench.name in PCRE2_BENCHES and (cross_arch or pcre2_compile_flags() is None):
+                reason = "cross-arch target" if cross_arch else "libpcre2-8 unavailable"
+                log(f"# note: skipping C peer for {bench.name} ({reason})")
+            else:
+                if args.full or (want_debug_peers and bench.xu_opt_matrix):
+                    out0 = tmp / f"c_{bench.name}_o0{ext}"
+                    cmd0 = c_compile_argv(c_name, src, ["-O0"], out0, clang_arch_flags=clang_arch_flags)
+                    if cmd0 is not None:
+                        add(f"{c_name} -O0", bench.name, cmd0, out0)
+                for _level, label, flags, tag in c_levels:
+                    out = tmp / f"c_{bench.name}_{tag}{ext}"
+                    cmd = c_compile_argv(c_name, src, flags, out, clang_arch_flags=clang_arch_flags)
+                    if cmd is not None:
+                        add(label, bench.name, cmd, out)
         if "rs" in langs and tools["rustc"] and not cross_arch:
             src = cross_src(bench.name, "rs")
-            if args.full or (want_debug_peers and bench.xu_opt_matrix):
-                out0 = tmp / f"rs_{bench.name}_o0{ext}"
-                add(
-                    "rustc -O0",
-                    bench.name,
-                    ["rustc", "-C", "opt-level=0", "-o", str(out0), str(src)],
-                    out0,
-                )
-            for _level, label, flags, tag in RUST_LEVELS:
-                out = tmp / f"rs_{bench.name}_{tag}{ext}"
-                add(
-                    label,
-                    bench.name,
-                    ["rustc", *flags, "-o", str(out), str(src)],
-                    out,
-                )
+            use_cargo = bench.name in CARGO_REGEX_BENCHES
+            if use_cargo and not has_cargo_for():
+                log(f"# note: skipping Rust peer for {bench.name} (cargo unavailable)")
+            else:
+                if args.full or (want_debug_peers and bench.xu_opt_matrix):
+                    out0 = tmp / f"rs_{bench.name}_o0{ext}"
+                    if use_cargo:
+                        cmd0 = cargo_rust_compile_argv(None, src, 0, out0, target_dir=tmp / "cargo_regex")
+                    else:
+                        cmd0 = ["rustc", "-C", "opt-level=0", "-o", str(out0), str(src)]
+                    if cmd0 is not None:
+                        add("rustc -O0", bench.name, cmd0, out0)
+                for level, label, flags, tag in RUST_LEVELS:
+                    out = tmp / f"rs_{bench.name}_{tag}{ext}"
+                    if use_cargo:
+                        cmd = cargo_rust_compile_argv(None, src, level, out, target_dir=tmp / "cargo_regex")
+                    else:
+                        cmd = ["rustc", *flags, "-o", str(out), str(src)]
+                    if cmd is not None:
+                        add(label, bench.name, cmd, out)
         if "swift" in langs and tools["swiftc"] and not cross_arch:
             src = cross_src(bench.name, "swift")
             if args.full or (want_debug_peers and bench.xu_opt_matrix):
@@ -1046,38 +1155,30 @@ def main():
                         ],
                     )
                 )
-            if "c" in bench.langs and tools["cc"]:
+            if "c" in bench.langs and tools["cc"] and not (
+                bench.name in PCRE2_BENCHES and (cross_arch or pcre2_compile_flags() is None)
+            ):
+                src_c = cross_src(bench.name, "c")
                 for _level, label, flags, tag in c_levels:
-                    compile_jobs.append(
-                        (
-                            label,
-                            bench.name,
-                            [
-                                c_name,
-                                *clang_arch_flags,
-                                *flags,
-                                "-o",
-                                str(tmp / f"ct_c_{bench.name}_{tag}"),
-                                str(cross_src(bench.name, "c")),
-                                *c_link_flags(),
-                            ],
-                        )
+                    cmd_c = c_compile_argv(
+                        c_name, src_c, flags, tmp / f"ct_c_{bench.name}_{tag}", clang_arch_flags=clang_arch_flags
                     )
+                    if cmd_c is not None:
+                        compile_jobs.append((label, bench.name, cmd_c))
             if "rs" in bench.langs and tools["rustc"] and not cross_arch:
-                for _level, label, flags, tag in RUST_LEVELS:
-                    compile_jobs.append(
-                        (
-                            label,
-                            bench.name,
-                            [
-                                "rustc",
-                                *flags,
-                                "-o",
-                                str(tmp / f"ct_rs_{bench.name}_{tag}"),
-                                str(cross_src(bench.name, "rs")),
-                            ],
-                        )
-                    )
+                src_rs = cross_src(bench.name, "rs")
+                use_cargo = bench.name in CARGO_REGEX_BENCHES
+                if not use_cargo or has_cargo_for():
+                    for level, label, flags, tag in RUST_LEVELS:
+                        ct_out = tmp / f"ct_rs_{bench.name}_{tag}"
+                        if use_cargo:
+                            cmd_rs = cargo_rust_compile_argv(
+                                None, src_rs, level, ct_out, target_dir=tmp / "cargo_regex_ct"
+                            )
+                        else:
+                            cmd_rs = ["rustc", *flags, "-o", str(ct_out), str(src_rs)]
+                        if cmd_rs is not None:
+                            compile_jobs.append((label, bench.name, cmd_rs))
             if "swift" in bench.langs and tools["swiftc"] and not cross_arch:
                 compile_jobs.append(
                     (

@@ -47,7 +47,8 @@ RSS 表头标明实际采样协议。编译器提供 `--timings` 时，报告显
 标准库文件 I/O 负载在临时目录创建或文件写入失败时返回非零状态，避免将错误标记
 误存为成功的性能样本。
 
-更多负载说明见 [套件索引](tests/bench/README.md)。当前已注册 121 项跨语言负载（可通过 `make list` 查看完整清单），除既有基础能力、标准库/密码学及 [Osprey 24 题](tests/bench/osprey/README.md) 外，还覆盖以下扩充专题：
+更多负载说明见 [套件索引](tests/bench/README.md)。当前已注册 123 项跨语言负载（可通过 `make list` 查看完整清单），除既有基础能力、标准库/密码学及 [Osprey 24 题](tests/bench/osprey/README.md) 外，还覆盖以下扩充专题：
+- 标准库正则热路径 2 题：`regexp_log_ops`、`regexp_search_cap`（Go 标准库 `regexp`、C `libpcre2-8`、Rust `regex` crate 全平台对照，macOS 另含原生 Swift `Regex` 对照）；
 - 经典数据结构、流密码与编解码 5 题：`avl_tree`、`chacha20_stream`、`huffman_coding`、`json_tokenizer`、`lzw_codec`（各提供 5 语言端口）；
 - [PLB2 3 题](tests/bench/plb2/README.md)：`plb2_nqueen`、`plb2_sudoku`、`plb2_bedcov`（MIT 来源，5 语言端口）；
 - 并发调度 2 题：`thread_ring`（Go / Rust）、`skynet`（Go）；

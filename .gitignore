@@ -5,6 +5,7 @@
 /notes/
 /tmp/
 /build/
+/tests/bench/cross/cargo_regex/target/
 __pycache__/
 *.pyc
 .pytest_cache/
