@@ -45,6 +45,11 @@ on:
           - macos-15
           - macos-26
           - xcode-27
+      force_rebuild:
+        description: 'Force rebuilding Xu from source even when a verified official Release matches xu_commit'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -65,6 +70,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
+      prebuilt_tag: ${{ steps.prebuilt.outputs.prebuilt_tag }}
       build_matrix: ${{ steps.plan.outputs.build_matrix }}
       bench_matrix: ${{ steps.plan.outputs.bench_matrix }}
       platform_shards: ${{ steps.plan.outputs.platform_shards }}
@@ -91,6 +97,34 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "Xu source commit: $SHA"
 
+      - name: Checkout selected Xu source for release provenance probe
+        if: inputs.force_rebuild != true
+        uses: actions/checkout@v6
+        with:
+          repository: xulang-org/xu
+          path: xu
+          ref: ${{ steps.resolve.outputs.sha }}
+          fetch-depth: 1
+
+      - name: Probe verified prebuilt Xu release
+        id: prebuilt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild == true && '1' || '' }}
+          XU_COMMIT: ${{ steps.resolve.outputs.sha }}
+        run: |
+          if [ -n "$FORCE_REBUILD" ]; then
+            echo "prebuilt_tag=" >> "$GITHUB_OUTPUT"
+            echo "Prebuilt reuse skipped (force_rebuild=true)"
+            exit 0
+          fi
+          python3 bench/scripts/resolve_prebuilt_xu.py \
+            --probe \
+            --xu-repo xulang-org/xu \
+            --xu-commit "$XU_COMMIT" \
+            --xu-root xu \
+            --github-output "$GITHUB_OUTPUT"
+
       - name: Plan dynamic build and shard matrices
         id: plan
         env:
@@ -109,6 +143,7 @@ jobs:
 
   build-xu:
     needs: resolve-xu
+    if: needs.resolve-xu.outputs.prebuilt_tag == ''
     name: Build Xu (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -207,6 +242,7 @@ jobs:
 
   benchmark:
     needs: [resolve-xu, build-xu]
+    if: always() && !cancelled() && needs.resolve-xu.result == 'success' && (needs.build-xu.result == 'success' || needs.build-xu.result == 'skipped')
     name: ${{ matrix.job_name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -335,10 +371,29 @@ jobs:
           echo "PCRE2_LDFLAGS=${LIB_FILE}" >> "$GITHUB_ENV"
 
       - name: Download verified Xu compiler
+        if: needs.resolve-xu.outputs.prebuilt_tag == ''
         uses: actions/download-artifact@v4
         with:
           name: xu-compiler-${{ matrix.platform_id }}
           path: bench-compiler
+
+      - name: Fetch verified prebuilt Xu release compiler
+        if: needs.resolve-xu.outputs.prebuilt_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREBUILT_TAG: ${{ needs.resolve-xu.outputs.prebuilt_tag }}
+          XU_BENCH_TARGET: ${{ matrix.target }}
+          XU_COMMIT: ${{ needs.resolve-xu.outputs.sha }}
+        run: |
+          python3 scripts/resolve_prebuilt_xu.py \
+            --fetch \
+            --xu-repo xulang-org/xu \
+            --tag "$PREBUILT_TAG" \
+            --target "$XU_BENCH_TARGET" \
+            --xu-commit "$XU_COMMIT" \
+            --xu-root ../xu \
+            --bench-root . \
+            --out-dir ../bench-compiler
 
       - name: Prepare and verify downloaded Xu compiler
         env:
@@ -417,7 +472,7 @@ jobs:
   aggregate:
     name: Aggregate Multi-Arch Results
     needs: [resolve-xu, build-xu, benchmark]
-    if: always() && needs.resolve-xu.result == 'success' && needs.build-xu.result == 'success'
+    if: always() && !cancelled() && needs.resolve-xu.result == 'success' && (needs.build-xu.result == 'success' || needs.build-xu.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
