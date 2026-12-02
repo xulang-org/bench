@@ -562,8 +562,9 @@ def best_compile(cmd: list[str], n: int) -> float:
         p = run(cmd)
         dt = time.perf_counter() - t0
         if p.returncode != 0:
+            detail = "\n".join(x for x in (p.stdout.strip(), p.stderr.strip()) if x)
             raise SystemExit(
-                f"compile failed {cmd}:\n{p.stderr[-800:] or p.stdout[-400:]}"
+                f"compile failed {cmd}:\n{detail[-1200:]}"
             )
         times.append(dt)
     return min(times)
@@ -1037,7 +1038,8 @@ def main():
                 f"{name:<22} {bench:<14} {'FAIL':>8} {'':>8} "
                 f"{'':>8} {'':>8} {'':>10}  compile"
             )
-            err = (p.stderr or p.stdout)[-400:] or f'compiler exit status {p.returncode}'
+            detail = "\n".join(x for x in (p.stdout.strip(), p.stderr.strip()) if x)
+            err = detail[-800:] or f'compiler exit status {p.returncode}'
             log(err)
             record(name, bench, 'compile_failed', error=err)
             continue

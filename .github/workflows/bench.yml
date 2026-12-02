@@ -276,30 +276,61 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           set -e
+          command -v ninja >/dev/null 2>&1 || python3 -m pip install --quiet ninja
           PCRE2_PREFIX="$(pwd)/../pcre2-inst"
+          PCRE2_SRC="$(pwd)/../pcre2-src"
+          PCRE2_BUILD="$(pwd)/../pcre2-build"
+          to_win() {
+            if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
+          }
           if [ ! -f "$PCRE2_PREFIX/include/pcre2.h" ]; then
             curl -fsSL https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz -o /tmp/pcre2.tar.gz
-            mkdir -p /tmp/pcre2-src
-            tar -xzf /tmp/pcre2.tar.gz -C /tmp/pcre2-src --strip-components=1
-            cmake -S /tmp/pcre2-src -B /tmp/pcre2-build \
-              -DCMAKE_C_COMPILER=clang \
+            rm -rf "$PCRE2_SRC" "$PCRE2_BUILD"
+            mkdir -p "$PCRE2_SRC"
+            tar -xzf /tmp/pcre2.tar.gz -C "$PCRE2_SRC" --strip-components=1
+            CLANG_BIN=$(to_win "$(command -v clang)")
+            AR_ARGS=()
+            if command -v llvm-ar >/dev/null 2>&1; then
+              AR_ARGS=(-DCMAKE_AR="$(to_win "$(command -v llvm-ar)")")
+            fi
+            cmake -G Ninja -S "$(to_win "$PCRE2_SRC")" -B "$(to_win "$PCRE2_BUILD")" \
+              -DCMAKE_C_COMPILER="$CLANG_BIN" \
+              "${AR_ARGS[@]}" \
+              -DCMAKE_POLICY_DEFAULT_CMP0091=NEW \
+              -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
               -DCMAKE_BUILD_TYPE=Release \
               -DBUILD_SHARED_LIBS=OFF \
               -DPCRE2_SUPPORT_JIT=ON \
               -DPCRE2_BUILD_PCRE2GREP=OFF \
               -DPCRE2_BUILD_TESTS=OFF \
-              -DCMAKE_INSTALL_PREFIX="$PCRE2_PREFIX"
-            cmake --build /tmp/pcre2-build --config Release --parallel
-            cmake --install /tmp/pcre2-build --config Release
+              -DCMAKE_INSTALL_PREFIX="$(to_win "$PCRE2_PREFIX")"
+            cmake --build "$(to_win "$PCRE2_BUILD")" --parallel
+            cmake --install "$(to_win "$PCRE2_BUILD")"
+            rm -rf "$PCRE2_SRC" "$PCRE2_BUILD" /tmp/pcre2.tar.gz
           fi
           shopt -s nullglob
           LIB_CANDIDATES=("$PCRE2_PREFIX"/lib/*pcre2-8*.lib "$PCRE2_PREFIX"/lib/*pcre2-8*.a)
           LIB_FILE="${LIB_CANDIDATES[0]:-}"
           test -n "$LIB_FILE"
-          if command -v cygpath >/dev/null 2>&1; then
-            PCRE2_PREFIX=$(cygpath -m "$PCRE2_PREFIX")
-            LIB_FILE=$(cygpath -m "$LIB_FILE")
-          fi
+          PCRE2_PREFIX=$(to_win "$PCRE2_PREFIX")
+          LIB_FILE=$(to_win "$LIB_FILE")
+          printf '%s\n' \
+            '#define PCRE2_CODE_UNIT_WIDTH 8' \
+            '#include <pcre2.h>' \
+            '#include <stdio.h>' \
+            'int main(void) {' \
+            '    int err = 0;' \
+            '    PCRE2_SIZE off = 0;' \
+            '    pcre2_code *re = pcre2_compile((PCRE2_SPTR)"[a-z]+", PCRE2_ZERO_TERMINATED, 0, &err, &off, NULL);' \
+            '    if (!re) return 1;' \
+            '    pcre2_jit_compile(re, PCRE2_JIT_COMPLETE);' \
+            '    pcre2_code_free(re);' \
+            '    printf("pcre2-smoke-ok\n");' \
+            '    return 0;' \
+            '}' > /tmp/pcre2_smoke.c
+          clang -O2 "-I${PCRE2_PREFIX}/include" -DPCRE2_STATIC -o /tmp/pcre2_smoke.exe "$(to_win /tmp/pcre2_smoke.c)" "$LIB_FILE"
+          /tmp/pcre2_smoke.exe
+          rm -f /tmp/pcre2_smoke.c /tmp/pcre2_smoke.exe
           echo "PCRE2_CFLAGS=-I${PCRE2_PREFIX}/include -DPCRE2_STATIC" >> "$GITHUB_ENV"
           echo "PCRE2_LDFLAGS=${LIB_FILE}" >> "$GITHUB_ENV"
 
