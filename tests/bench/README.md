@@ -85,6 +85,8 @@
 | `order_book_match` | [AI/量化](graphics_ai/README.md) 金融限价订单簿价格-时间优先撮合与 O(1) 撤单 | `order_book_match.xu` | Go / C / Rust / Swift |
 | `x25519_dh` | [现代密码](graphics_ai/README.md) RFC 7748 Curve25519 / X25519 蒙哥马利阶梯密钥交换 | `x25519_dh.xu` | Go / C / Rust / Swift |
 | `parallel_mapreduce` | [并发流水线](graphics_ai/README.md) 8 Worker 并发 MapReduce 通道扇出与归约 | `parallel_mapreduce.xu` | Go / Rust |
+| `regexp_log_ops` | 标准库正则日志匹配、切分与分组替换（1200 轮 × 36 行） | `regexp_log_ops.xu` | Go / C(PCRE2) / Rust(`regex`) / Swift(macOS) |
+| `regexp_search_cap` | 标准库正则大文本预过滤、多组捕获与 Unicode 搜索 | `regexp_search_cap.xu` | Go / C(PCRE2) / Rust(`regex`) / Swift(macOS) |
 
 规则：同算法直译，`int` = i64，计数用 `while`，stdout checksum 必须逐字节一致。不是各语言最快写法（Go 不用 `for range` 特化、C 不做手写 SIMD）。跨语言测量方法见[根 README](../../README.md#测量口径)：整程序 wall、best+median、峰值 RSS + CPU(user+sys)、可选 `--discard-first`。结果仅覆盖这些负载与所测环境。
 

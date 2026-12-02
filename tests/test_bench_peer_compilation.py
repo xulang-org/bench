@@ -37,6 +37,20 @@ class PeerCompilationTests(unittest.TestCase):
     def test_swift_aes_compiles_with_shared_software_kernel(self):
         self.compile_and_run("swiftc", "swift", "aes128_key_setup", levels.swiftc_compile_argv)
 
+    @unittest.skipUnless(
+        shutil.which("clang") and crosslang.pcre2_compile_flags() is not None,
+        "clang or libpcre2-8 unavailable",
+    )
+    def test_c_pcre2_regexp_compiles_and_matches_golden(self):
+        self.compile_and_run("clang", "c", "regexp_log_ops", levels.clang_compile_argv)
+
+    @unittest.skipUnless(
+        shutil.which("rustc") and crosslang.has_cargo_for(),
+        "rustc or cargo unavailable",
+    )
+    def test_rust_cargo_regexp_compiles_and_matches_golden(self):
+        self.compile_and_run("rustc", "rs", "regexp_log_ops", levels.rustc_compile_argv)
+
     def test_swift_link_flags_match_platform(self):
         with mock.patch.object(crosslang.sys, "platform", "linux"):
             self.assertEqual(crosslang.swift_link_flags(), ["-Xlinker", "-lm"])

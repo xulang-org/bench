@@ -257,6 +257,49 @@ jobs:
           fi
           clang --version
 
+      - name: Ensure PCRE2 dev library is available (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! pkg-config --exists libpcre2-8 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libpcre2-dev pkg-config
+          fi
+
+      - name: Ensure PCRE2 dev library is available (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          if ! pkg-config --exists libpcre2-8 2>/dev/null; then
+            brew install pcre2 pkg-config
+          fi
+
+      - name: Ensure PCRE2 dev library is available (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          set -e
+          PCRE2_PREFIX="$(pwd)/../pcre2-inst"
+          if [ ! -f "$PCRE2_PREFIX/include/pcre2.h" ]; then
+            curl -fsSL https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz -o /tmp/pcre2.tar.gz
+            mkdir -p /tmp/pcre2-src
+            tar -xzf /tmp/pcre2.tar.gz -C /tmp/pcre2-src --strip-components=1
+            cmake -S /tmp/pcre2-src -B /tmp/pcre2-build \
+              -DCMAKE_C_COMPILER=clang \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DPCRE2_SUPPORT_JIT=ON \
+              -DPCRE2_BUILD_PCRE2GREP=OFF \
+              -DPCRE2_BUILD_TESTS=OFF \
+              -DCMAKE_INSTALL_PREFIX="$PCRE2_PREFIX"
+            cmake --build /tmp/pcre2-build --config Release --parallel
+            cmake --install /tmp/pcre2-build --config Release
+          fi
+          LIB_FILE=$(ls "$PCRE2_PREFIX"/lib/*pcre2-8*.lib "$PCRE2_PREFIX"/lib/*pcre2-8*.a 2>/dev/null | head -n 1)
+          if command -v cygpath >/dev/null 2>&1; then
+            PCRE2_PREFIX=$(cygpath -m "$PCRE2_PREFIX")
+            LIB_FILE=$(cygpath -m "$LIB_FILE")
+          fi
+          echo "PCRE2_CFLAGS=-I${PCRE2_PREFIX}/include -DPCRE2_STATIC" >> "$GITHUB_ENV"
+          echo "PCRE2_LDFLAGS=${LIB_FILE}" >> "$GITHUB_ENV"
+
       - name: Download verified Xu compiler
         uses: actions/download-artifact@v4
         with:

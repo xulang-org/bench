@@ -1,0 +1,31 @@
+[package]
+name = "bench_regex_peers"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+regex = "1"
+
+[profile.o0]
+inherits = "dev"
+opt-level = 0
+
+[profile.o1]
+inherits = "release"
+opt-level = 1
+
+[profile.o2]
+inherits = "release"
+opt-level = 2
+
+[profile.o3]
+inherits = "release"
+opt-level = 3
+
+[[bin]]
+name = "regexp_log_ops"
+path = "../regexp_log_ops.rs"
+
+[[bin]]
+name = "regexp_search_cap"
+path = "../regexp_search_cap.rs"

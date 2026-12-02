@@ -107,6 +107,8 @@ BENCH_DESCRIPTIONS = {
     "order_book_match": ("限价订单簿高频撮合引擎", "Limit order book price-time matching engine", "ai"),
     "x25519_dh": ("Curve25519 / X25519 密钥交换", "RFC 7748 Curve25519 / X25519 DH ladder", "crypto"),
     "parallel_mapreduce": ("多 Worker 并发 MapReduce", "8-worker parallel MapReduce channel pipeline", "concurrency"),
+    "regexp_log_ops": ("标准库正则日志切分与分组替换", "Stdlib regexp log extraction, split & capture replace", "string"),
+    "regexp_search_cap": ("标准库正则预过滤、多组捕获与 Unicode 搜索", "Stdlib regexp prefilter, multi-group capture & Unicode scan", "string"),
 }
 
 CATEGORY_NAMES = {
