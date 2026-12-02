@@ -292,7 +292,10 @@ jobs:
             cmake --build /tmp/pcre2-build --config Release --parallel
             cmake --install /tmp/pcre2-build --config Release
           fi
-          LIB_FILE=$(ls "$PCRE2_PREFIX"/lib/*pcre2-8*.lib "$PCRE2_PREFIX"/lib/*pcre2-8*.a 2>/dev/null | head -n 1)
+          shopt -s nullglob
+          LIB_CANDIDATES=("$PCRE2_PREFIX"/lib/*pcre2-8*.lib "$PCRE2_PREFIX"/lib/*pcre2-8*.a)
+          LIB_FILE="${LIB_CANDIDATES[0]:-}"
+          test -n "$LIB_FILE"
           if command -v cygpath >/dev/null 2>&1; then
             PCRE2_PREFIX=$(cygpath -m "$PCRE2_PREFIX")
             LIB_FILE=$(cygpath -m "$LIB_FILE")
