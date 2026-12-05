@@ -1,0 +1,386 @@
+@main
+
+// AWFY DeltaBlue incremental dataflow constraint solver (SoA arena style).
+// Runs chain_test(100) + projection_test(100) x 120 rounds.
+
+// Strengths: 0=REQUIRED, 1=STRONG_PREFERRED, 2=PREFERRED, 3=STRONG_DEFAULT, 4=DEFAULT, 5=WEAK_DEFAULT, 6=WEAKEST
+// Directions: 0=NONE, 1=FORWARD (v1 -> v2), 2=BACKWARD (v2 -> v1)
+// Kinds: 0=STAY, 1=EDIT, 2=EQUALITY, 3=SCALE
+
+struct DBState {
+    // Variables
+    pub v_val []int
+    pub v_det []int
+    pub v_mark []int
+    pub v_walk []int
+    pub v_stay []int
+    pub v_c_head []int
+    pub v_cnt int
+
+    // Constraints
+    pub c_kind []int
+    pub c_str []int
+    pub c_dir []int
+    pub c_sat []int
+    pub c_v1 []int
+    pub c_v2 []int
+    pub c_scale []int
+    pub c_off []int
+    pub c_cnt int
+
+    // Variable -> constraint adjacency linked list
+    pub adj_c []int
+    pub adj_next []int
+    pub adj_cnt int
+
+    pub mark_gen int
+    pub todo []int
+    pub plan []int
+}
+
+fn new_db() DBState {
+    max_v := 512
+    max_c := 1024
+    max_adj := 2048
+    $v_val := []int{}
+    $v_det := []int{}
+    $v_mark := []int{}
+    $v_walk := []int{}
+    $v_stay := []int{}
+    $v_c_head := []int{}
+    $i := 0
+    while i < max_v {
+        v_val.push(0)
+        v_det.push(-1)
+        v_mark.push(0)
+        v_walk.push(6)
+        v_stay.push(1)
+        v_c_head.push(-1)
+        i += 1
+    }
+    $c_kind := []int{}
+    $c_str := []int{}
+    $c_dir := []int{}
+    $c_sat := []int{}
+    $c_v1 := []int{}
+    $c_v2 := []int{}
+    $c_scale := []int{}
+    $c_off := []int{}
+    i = 0
+    while i < max_c {
+        c_kind.push(0)
+        c_str.push(0)
+        c_dir.push(0)
+        c_sat.push(0)
+        c_v1.push(-1)
+        c_v2.push(-1)
+        c_scale.push(-1)
+        c_off.push(-1)
+        i += 1
+    }
+    $adj_c := []int{}
+    $adj_next := []int{}
+    i = 0
+    while i < max_adj {
+        adj_c.push(-1)
+        adj_next.push(-1)
+        i += 1
+    }
+    << DBState{
+        v_val: v_val, v_det: v_det, v_mark: v_mark, v_walk: v_walk, v_stay: v_stay, v_c_head: v_c_head, v_cnt: 0,
+        c_kind: c_kind, c_str: c_str, c_dir: c_dir, c_sat: c_sat, c_v1: c_v1, c_v2: c_v2, c_scale: c_scale, c_off: c_off, c_cnt: 0,
+        adj_c: adj_c, adj_next: adj_next, adj_cnt: 0,
+        mark_gen: 0, todo: []int{}, plan: []int{}
+    }
+}
+
+fn add_var(db $&DBState, val int) int {
+    id := db.v_cnt
+    db.v_cnt += 1
+    db.v_val[id] = val
+    db.v_det[id] = -1
+    db.v_mark[id] = 0
+    db.v_walk[id] = 6
+    db.v_stay[id] = 1
+    db.v_c_head[id] = -1
+    << id
+}
+
+fn link_vc(db $&DBState, v int, c int) {
+    idx := db.adj_cnt
+    db.adj_cnt += 1
+    db.adj_c[idx] = c
+    db.adj_next[idx] = db.v_c_head[v]
+    db.v_c_head[v] = idx
+}
+
+fn c_out(db &DBState, c int) int {
+    if db.c_dir[c] == 1 {
+        << db.c_v2[c]
+    }
+    << db.c_v1[c]
+}
+
+fn c_in(db &DBState, c int) int {
+    if db.c_dir[c] == 1 {
+        << db.c_v1[c]
+    }
+    << db.c_v2[c]
+}
+
+fn c_inputs_known(db &DBState, c int, mark int) int {
+    k := db.c_kind[c]
+    if k <= 1 { << 1 }
+    inp := c_in(db, c)
+    if db.v_mark[inp] != mark && db.v_stay[inp] == 0 && db.v_det[inp] != -1 {
+        << 0
+    }
+    if k == 3 {
+        sc := db.c_scale[c]
+        of := db.c_off[c]
+        if db.v_mark[sc] != mark && db.v_stay[sc] == 0 && db.v_det[sc] != -1 { << 0 }
+        if db.v_mark[of] != mark && db.v_stay[of] == 0 && db.v_det[of] != -1 { << 0 }
+    }
+    << 1
+}
+
+fn choose_method(db $&DBState, c int, mark int) {
+    k := db.c_kind[c]
+    if k <= 1 {
+        v := db.c_v2[c]
+        if db.v_mark[v] != mark && db.c_str[c] < db.v_walk[v] {
+            db.c_dir[c] = 1
+        } else {
+            db.c_dir[c] = 0
+        }
+        <<
+    }
+    v1 := db.c_v1[c]
+    v2 := db.c_v2[c]
+    if db.v_mark[v1] == mark {
+        if db.v_mark[v2] != mark && db.c_str[c] < db.v_walk[v2] {
+            db.c_dir[c] = 1
+        } else {
+            db.c_dir[c] = 0
+        }
+        <<
+    }
+    if db.v_mark[v2] == mark {
+        if db.v_mark[v1] != mark && db.c_str[c] < db.v_walk[v1] {
+            db.c_dir[c] = 2
+        } else {
+            db.c_dir[c] = 0
+        }
+        <<
+    }
+    if db.v_walk[v1] < db.v_walk[v2] {
+        if db.c_str[c] < db.v_walk[v1] { db.c_dir[c] = 2 } else { db.c_dir[c] = 0 }
+    } else {
+        if db.c_str[c] < db.v_walk[v2] { db.c_dir[c] = 1 } else { db.c_dir[c] = 0 }
+    }
+}
+
+fn c_exec(db $&DBState, c int) {
+    k := db.c_kind[c]
+    if k == 2 {
+        if db.c_dir[c] == 1 {
+            db.v_val[db.c_v2[c]] = db.v_val[db.c_v1[c]]
+        } else {
+            db.v_val[db.c_v1[c]] = db.v_val[db.c_v2[c]]
+        }
+    } else if k == 3 {
+        s := db.v_val[db.c_scale[c]]
+        o := db.v_val[db.c_off[c]]
+        if db.c_dir[c] == 1 {
+            db.v_val[db.c_v2[c]] = db.v_val[db.c_v1[c]] * s + o
+        } else {
+            $d := s
+            if d == 0 { d = 1 }
+            db.v_val[db.c_v1[c]] = (db.v_val[db.c_v2[c]] - o) / d
+        }
+    }
+}
+
+fn recalc(db $&DBState, c int) {
+    k := db.c_kind[c]
+    out_v := c_out(db, c)
+    if k <= 1 {
+        db.v_walk[out_v] = db.c_str[c]
+        if k == 0 { db.v_stay[out_v] = 1 } else { db.v_stay[out_v] = 0 }
+        if db.v_stay[out_v] == 1 { c_exec(db, c) }
+        <<
+    }
+    inp_v := c_in(db, c)
+    $w := db.v_walk[inp_v]
+    if db.c_str[c] > w { w = db.c_str[c] }
+    db.v_walk[out_v] = w
+    $st := db.v_stay[inp_v]
+    if k == 3 {
+        if db.v_stay[db.c_scale[c]] == 0 || db.v_stay[db.c_off[c]] == 0 {
+            st = 0
+        }
+    }
+    db.v_stay[out_v] = st
+    if st == 1 { c_exec(db, c) }
+}
+
+fn incremental_add(db $&DBState, c_start int) {
+    db.mark_gen += 1
+    mark := db.mark_gen
+    $overridden := c_start
+    while overridden != -1 {
+        c := overridden
+        overridden = -1
+        choose_method(db, c, mark)
+        if db.c_dir[c] != 0 {
+            out_v := c_out(db, c)
+            db.v_mark[out_v] = mark
+            overridden = db.v_det[out_v]
+            if overridden != -1 {
+                db.c_dir[overridden] = 0
+                db.c_sat[overridden] = 0
+            }
+            db.v_det[out_v] = c
+            db.c_sat[c] = 1
+            // Downstream propagate
+            $q := []int{}
+            q.push(out_v)
+            $qi := 0
+            while qi < q.len {
+                v := q[qi]
+                qi += 1
+                $ai := db.v_c_head[v]
+                while ai != -1 {
+                    dc := db.adj_c[ai]
+                    if db.c_sat[dc] == 1 && dc != db.v_det[v] {
+                        recalc(db, dc)
+                        q.push(c_out(db, dc))
+                    }
+                    ai = db.adj_next[ai]
+                }
+            }
+        }
+    }
+}
+
+fn add_constraint(db $&DBState, kind int, str int, v1 int, v2 int, sc int, off int) int {
+    id := db.c_cnt
+    db.c_cnt += 1
+    db.c_kind[id] = kind
+    db.c_str[id] = str
+    db.c_dir[id] = 0
+    db.c_sat[id] = 0
+    db.c_v1[id] = v1
+    db.c_v2[id] = v2
+    db.c_scale[id] = sc
+    db.c_off[id] = off
+    if kind >= 2 { link_vc(db, v1, id) }
+    link_vc(db, v2, id)
+    if kind == 3 {
+        link_vc(db, sc, id)
+        link_vc(db, off, id)
+    }
+    incremental_add(db, id)
+    << id
+}
+
+fn make_plan_and_exec(db $&DBState, sources &[]int) int {
+    db.mark_gen += 1
+    mark := db.mark_gen
+    $todo := []int{}
+    $i := 0
+    while i < sources.len {
+        todo.push(sources[i])
+        i += 1
+    }
+    $executed := 0
+    $ti := 0
+    while ti < todo.len {
+        c := todo[ti]
+        ti += 1
+        out_v := c_out(db, c)
+        if db.v_mark[out_v] != mark && c_inputs_known(db, c, mark) == 1 {
+            c_exec(db, c)
+            executed += 1
+            db.v_mark[out_v] = mark
+            $ai := db.v_c_head[out_v]
+            while ai != -1 {
+                dc := db.adj_c[ai]
+                if db.c_sat[dc] == 1 && dc != db.v_det[out_v] {
+                    todo.push(dc)
+                }
+                ai = db.adj_next[ai]
+            }
+        }
+    }
+    << executed
+}
+
+fn main() int {
+    mod_v := 1000000007
+    $total_exec := 0
+    $ck := 0
+
+    $rep := 0
+    while rep < 120 {
+        // 1) Chain test (n = 100)
+        $db := new_db()
+        n := 100
+        $vars := []int{}
+        $i := 0
+        while i <= n {
+            vars.push(add_var($&db, 0))
+            i += 1
+        }
+        i = 0
+        while i < n {
+            add_constraint($&db, 2, 0, vars[i], vars[i + 1], -1, -1)
+            i += 1
+        }
+        add_constraint($&db, 0, 4, -1, vars[n], -1, -1)
+        edit_c := add_constraint($&db, 1, 1, -1, vars[0], -1, -1)
+        $srcs := []int{}
+        srcs.push(edit_c)
+        i = 0
+        while i < 100 {
+            db.v_val[vars[0]] = i + rep
+            total_exec += make_plan_and_exec($&db, &srcs)
+            ck = (ck * 31 + db.v_val[vars[n]]) % mod_v
+            i += 1
+        }
+
+        // 2) Projection test (n = 100)
+        $db2 := new_db()
+        scale_v := add_var($&db2, 10)
+        off_v := add_var($&db2, 1000)
+        $dst := -1
+        $src := -1
+        i = 0
+        while i < n {
+            src = add_var($&db2, i)
+            dst = add_var($&db2, i)
+            add_constraint($&db2, 0, 4, -1, src, -1, -1)
+            add_constraint($&db2, 3, 0, src, dst, scale_v, off_v)
+            i += 1
+        }
+        edit_s := add_constraint($&db2, 1, 1, -1, scale_v, -1, -1)
+        $srcs2 := []int{}
+        srcs2.push(edit_s)
+        db2.v_val[scale_v] = 5 + (rep % 7)
+        total_exec += make_plan_and_exec($&db2, &srcs2)
+        ck = (ck * 31 + db2.v_val[dst]) % mod_v
+
+        edit_o := add_constraint($&db2, 1, 1, -1, off_v, -1, -1)
+        $srcs3 := []int{}
+        srcs3.push(edit_o)
+        db2.v_val[off_v] = 2000 + rep
+        total_exec += make_plan_and_exec($&db2, &srcs3)
+        ck = (ck * 31 + db2.v_val[dst]) % mod_v
+
+        rep += 1
+    }
+
+    println(total_exec)
+    println(ck)
+    << 0
+}

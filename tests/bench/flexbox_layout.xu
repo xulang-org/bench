@@ -1,0 +1,381 @@
+@main
+
+// Taffy/Yoga-inspired CSS Flexbox UI layout engine in Q8 fixed-point i64.
+// 1,024-node component tree (nested row/col, flex_grow, flex_shrink, basis, padding, gap, min/max, wrap)
+// executing two-pass measure + layout x 480 frames.
+
+struct FlexTree {
+    pub dir []int      // 0=row, 1=col
+    pub wrap []int     // 0=nowrap, 1=wrap
+    pub grow []int     // Q8
+    pub shrink []int   // Q8
+    pub basis []int    // Q8 (-1 = auto)
+    pub min_w []int
+    pub max_w []int
+    pub min_h []int
+    pub max_h []int
+    pub pad []int
+    pub gap []int
+    pub pref_w []int
+    pub pref_h []int
+
+    pub first_ch []int
+    pub next_sib []int
+
+    // Computed layout outputs
+    pub meas_w []int
+    pub meas_h []int
+    pub out_x []int
+    pub out_y []int
+    pub out_w []int
+    pub out_h []int
+}
+
+fn new_flex_tree(n int) FlexTree {
+    $dir := []int{}
+    $wrap := []int{}
+    $grow := []int{}
+    $shrink := []int{}
+    $basis := []int{}
+    $min_w := []int{}
+    $max_w := []int{}
+    $min_h := []int{}
+    $max_h := []int{}
+    $pad := []int{}
+    $gap := []int{}
+    $pref_w := []int{}
+    $pref_h := []int{}
+    $first_ch := []int{}
+    $next_sib := []int{}
+    $meas_w := []int{}
+    $meas_h := []int{}
+    $out_x := []int{}
+    $out_y := []int{}
+    $out_w := []int{}
+    $out_h := []int{}
+    $i := 0
+    while i < n {
+        dir.push(0)
+        wrap.push(0)
+        grow.push(0)
+        shrink.push(256)
+        basis.push(-1)
+        min_w.push(0)
+        max_w.push(1000000)
+        min_h.push(0)
+        max_h.push(1000000)
+        pad.push(0)
+        gap.push(0)
+        pref_w.push(0)
+        pref_h.push(0)
+        first_ch.push(-1)
+        next_sib.push(-1)
+        meas_w.push(0)
+        meas_h.push(0)
+        out_x.push(0)
+        out_y.push(0)
+        out_w.push(0)
+        out_h.push(0)
+        i += 1
+    }
+    << FlexTree{
+        dir: dir, wrap: wrap, grow: grow, shrink: shrink, basis: basis,
+        min_w: min_w, max_w: max_w, min_h: min_h, max_h: max_h,
+        pad: pad, gap: gap, pref_w: pref_w, pref_h: pref_h,
+        first_ch: first_ch, next_sib: next_sib,
+        meas_w: meas_w, meas_h: meas_h, out_x: out_x, out_y: out_y, out_w: out_w, out_h: out_h
+    }
+}
+
+fn clamp_v(v int, lo int, hi int) int {
+    if v < lo { << lo }
+    if v > hi { << hi }
+    << v
+}
+
+fn measure_pass(ft $&FlexTree, n int, post_order &[]int) {
+    $pi := 0
+    while pi < n {
+        u := post_order[pi]
+        $fc := ft.first_ch[u]
+        if fc == -1 {
+            w := clamp_v(ft.pref_w[u], ft.min_w[u], ft.max_w[u])
+            h := clamp_v(ft.pref_h[u], ft.min_h[u], ft.max_h[u])
+            ft.meas_w[u] = w
+            ft.meas_h[u] = h
+        } else {
+            is_row := ft.dir[u] == 0
+            g := ft.gap[u]
+            p2 := ft.pad[u] * 2
+            $main_sum := 0
+            $cross_max := 0
+            $cnt := 0
+            $ch := fc
+            while ch != -1 {
+                cw := ft.meas_w[ch]
+                ch_h := ft.meas_h[ch]
+                if is_row {
+                    main_sum += cw
+                    if ch_h > cross_max { cross_max = ch_h }
+                } else {
+                    main_sum += ch_h
+                    if cw > cross_max { cross_max = cw }
+                }
+                cnt += 1
+                ch = ft.next_sib[ch]
+            }
+            if cnt > 1 { main_sum += g * (cnt - 1) }
+            $rw := 0
+            $rh := 0
+            if is_row {
+                rw = main_sum + p2
+                rh = cross_max + p2
+            } else {
+                rw = cross_max + p2
+                rh = main_sum + p2
+            }
+            if ft.pref_w[u] > 0 { rw = ft.pref_w[u] }
+            if ft.pref_h[u] > 0 { rh = ft.pref_h[u] }
+            ft.meas_w[u] = clamp_v(rw, ft.min_w[u], ft.max_w[u])
+            ft.meas_h[u] = clamp_v(rh, ft.min_h[u], ft.max_h[u])
+        }
+        pi += 1
+    }
+}
+
+fn layout_pass(ft $&FlexTree, n int, pre_order &[]int, ch_buf $&[]int, base_buf $&[]int) {
+    $pi := 0
+    while pi < n {
+        u := pre_order[pi]
+        fc := ft.first_ch[u]
+        if fc != -1 {
+            is_row := ft.dir[u] == 0
+            do_wrap := ft.wrap[u] == 1
+            pad := ft.pad[u]
+            g := ft.gap[u]
+            $inner_w := ft.out_w[u] - pad * 2
+            $inner_h := ft.out_h[u] - pad * 2
+            if inner_w < 0 { inner_w = 0 }
+            if inner_h < 0 { inner_h = 0 }
+            $avail_main := inner_w
+            $avail_cross := inner_h
+            if !is_row {
+                avail_main = inner_h
+                avail_cross = inner_w
+            }
+
+            $cnt := 0
+            $ch := fc
+            while ch != -1 {
+                ch_buf[cnt] = ch
+                $b := ft.basis[ch]
+                if b < 0 {
+                    if is_row { b = ft.meas_w[ch] } else { b = ft.meas_h[ch] }
+                }
+                base_buf[cnt] = b
+                cnt += 1
+                ch = ft.next_sib[ch]
+            }
+
+            // Partition into flex lines (single line if !do_wrap)
+            $line_start := 0
+            $cross_cursor := pad
+            while line_start < cnt {
+                $line_end := line_start + 1
+                $used_main := base_buf[line_start]
+                if do_wrap {
+                    while line_end < cnt {
+                        cand := used_main + g + base_buf[line_end]
+                        if cand > avail_main { <- }
+                        used_main = cand
+                        line_end += 1
+                    }
+                } else {
+                    while line_end < cnt {
+                        used_main += g + base_buf[line_end]
+                        line_end += 1
+                    }
+                }
+
+                // Resolve flex grow / shrink on this line [line_start .. line_end)
+                free_space := avail_main - used_main
+                $sum_grow := 0
+                $sum_shrink_w := 0
+                $k := line_start
+                while k < line_end {
+                    cid := ch_buf[k]
+                    sum_grow += ft.grow[cid]
+                    sum_shrink_w += ft.shrink[cid] * base_buf[k]
+                    k += 1
+                }
+
+                $main_cursor := pad
+                $line_cross := 0
+                k = line_start
+                while k < line_end {
+                    cid := ch_buf[k]
+                    $sz := base_buf[k]
+                    if free_space > 0 && sum_grow > 0 && ft.grow[cid] > 0 {
+                        sz += (free_space * ft.grow[cid]) / sum_grow
+                    } else if free_space < 0 && sum_shrink_w > 0 && ft.shrink[cid] > 0 {
+                        denom := sum_shrink_w
+                        sz += (free_space * ft.shrink[cid] * base_buf[k]) / denom
+                        if sz < 0 { sz = 0 }
+                    }
+
+                    $cw := 0
+                    $ch_h := 0
+                    if is_row {
+                        cw = clamp_v(sz, ft.min_w[cid], ft.max_w[cid])
+                        $raw_h := ft.meas_h[cid]
+                        if !do_wrap && ft.pref_h[cid] == 0 { raw_h = avail_cross }
+                        ch_h = clamp_v(raw_h, ft.min_h[cid], ft.max_h[cid])
+                        ft.out_x[cid] = ft.out_x[u] + main_cursor
+                        ft.out_y[cid] = ft.out_y[u] + cross_cursor
+                        main_cursor += cw + g
+                        if ch_h > line_cross { line_cross = ch_h }
+                    } else {
+                        ch_h = clamp_v(sz, ft.min_h[cid], ft.max_h[cid])
+                        $raw_w := ft.meas_w[cid]
+                        if !do_wrap && ft.pref_w[cid] == 0 { raw_w = avail_cross }
+                        cw = clamp_v(raw_w, ft.min_w[cid], ft.max_w[cid])
+                        ft.out_x[cid] = ft.out_x[u] + cross_cursor
+                        ft.out_y[cid] = ft.out_y[u] + main_cursor
+                        main_cursor += ch_h + g
+                        if cw > line_cross { line_cross = cw }
+                    }
+                    ft.out_w[cid] = cw
+                    ft.out_h[cid] = ch_h
+                    k += 1
+                }
+                cross_cursor += line_cross + g
+                line_start = line_end
+            }
+        }
+        pi += 1
+    }
+}
+
+fn main() int {
+    mod_v := 1000000007
+    n := 1024
+    $ft := new_flex_tree(n)
+    $rng := 55119933
+
+    // Build deterministic 1,024-node UI tree (each internal node has ~4-6 children)
+    $parent := []int{}
+    $i := 0
+    while i < n { parent.push(-1)
+    i += 1 }
+    $last_child := []int{}
+    i = 0
+    while i < n { last_child.push(-1)
+    i += 1 }
+
+    i = 1
+    while i < n {
+        p := (i - 1) / 5
+        parent[i] = p
+        if ft.first_ch[p] == -1 {
+            ft.first_ch[p] = i
+        } else {
+            ft.next_sib[last_child[p]] = i
+        }
+        last_child[p] = i
+        i += 1
+    }
+
+    // Configure node styles (Q8 fixed-point: 1px = 256)
+    i = 0
+    while i < n {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        ft.dir[i] = rng & 1
+        if (i % 7) == 0 { ft.wrap[i] = 1 }
+        ft.grow[i] = ((rng >> 2) & 3) * 128
+        ft.shrink[i] = 128 + ((rng >> 4) & 3) * 64
+        if (rng & 7) == 0 {
+            ft.basis[i] = (20 + ((rng >> 8) % 80)) * 256
+        }
+        ft.pad[i] = (2 + (i & 3) * 2) * 256
+        ft.gap[i] = (2 + ((i >> 2) & 3)) * 256
+        ft.min_w[i] = 8 * 256
+        ft.min_h[i] = 8 * 256
+        ft.max_w[i] = 2000 * 256
+        ft.max_h[i] = 2000 * 256
+        if ft.first_ch[i] == -1 {
+            ft.pref_w[i] = (24 + ((rng >> 6) % 96)) * 256
+            ft.pref_h[i] = (16 + ((rng >> 10) % 48)) * 256
+        }
+        i += 1
+    }
+
+    // Compute BFS pre-order and reverse post-order for iterative two-pass traversal
+    $pre_order := []int{}
+    $post_order := []int{}
+    $q := []int{}
+    q.push(0)
+    $qi := 0
+    while qi < q.len {
+        u := q[qi]
+        qi += 1
+        pre_order.push(u)
+        $ch := ft.first_ch[u]
+        while ch != -1 {
+            q.push(ch)
+            ch = ft.next_sib[ch]
+        }
+    }
+    i = pre_order.len - 1
+    while i >= 0 {
+        post_order.push(pre_order[i])
+        i -= 1
+    }
+
+    $ch_buf := []int{}
+    $base_buf := []int{}
+    i = 0
+    while i < 32 { ch_buf.push(0)
+    base_buf.push(0)
+    i += 1 }
+
+    $total_laid_out := 0
+    $ck := 0
+    frames := 480
+    $fr := 0
+    while fr < frames {
+        // Animate viewport width & leaf constraints per frame
+        vp_w := (800 + (fr % 60) * 12) * 256
+        vp_h := (600 + (fr % 40) * 8) * 256
+        ft.out_x[0] = 0
+        ft.out_y[0] = 0
+        ft.out_w[0] = vp_w
+        ft.out_h[0] = vp_h
+
+        // Mutate a few leaf sizes deterministically
+        $k := 0
+        while k < 32 {
+            lid := 256 + ((fr * 29 + k * 23) % (n - 256))
+            if ft.first_ch[lid] == -1 {
+                ft.pref_w[lid] = (20 + ((fr + k * 7) % 100)) * 256
+            }
+            k += 1
+        }
+
+        measure_pass($&ft, n, &post_order)
+        layout_pass($&ft, n, &pre_order, $&ch_buf, $&base_buf)
+
+        total_laid_out += n
+        $h := 0
+        i = 0
+        while i < n {
+            h = (h * 33 + (ft.out_x[i] >> 8) + (ft.out_y[i] >> 8) * 3 + (ft.out_w[i] >> 8) * 7 + (ft.out_h[i] >> 8) * 11) % mod_v
+            i += 1
+        }
+        ck = (ck * 31 + h) % mod_v
+        fr += 1
+    }
+
+    println(total_laid_out)
+    println(ck)
+    << 0
+}

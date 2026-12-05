@@ -1,0 +1,395 @@
+@main
+
+#math
+
+fn poly_exp(x f64) f64 {
+    $cx := x
+    if cx < -20.0 {
+        cx = -20.0
+    }
+    if cx > 0.0 {
+        cx = 0.0
+    }
+    ln2 := 0.6931471805599453
+    inv_ln2 := 1.4426950408889634
+    $k := int(math.floor(cx * inv_ln2 + 0.5))
+    r := cx - f64(k) * ln2
+    // Degree-7 Horner polynomial for exp(r)
+    $p := 1.0 / 5040.0
+    p = 1.0 / 720.0 + r * p
+    p = 1.0 / 120.0 + r * p
+    p = 1.0 / 24.0 + r * p
+    p = 1.0 / 6.0 + r * p
+    p = 0.5 + r * p
+    p = 1.0 + r * p
+    p = 1.0 + r * p
+    while k < 0 {
+        p *= 0.5
+        k += 1
+    }
+    << p
+}
+
+fn poly_sin(angle f64) f64 {
+    two_pi := 6.283185307179586
+    pi := 3.141592653589793
+    half_pi := 1.5707963267948966
+    $x := angle - two_pi * math.floor(angle / two_pi)
+    if x > pi {
+        x -= two_pi
+    }
+    if x > half_pi {
+        x = pi - x
+    } else if x < -half_pi {
+        x = -pi - x
+    }
+    x2 := x * x
+    // 7-term Taylor Horner for sin(x) on [-pi/2, pi/2]
+    $s := -1.0 / 6227020800.0
+    s = 1.0 / 39916800.0 + x2 * s
+    s = -1.0 / 362880.0 + x2 * s
+    s = 1.0 / 5040.0 + x2 * s
+    s = -1.0 / 120.0 + x2 * s
+    s = 1.0 / 6.0 + x2 * s
+    << x * (1.0 - x2 * (1.0 / 6.0 - x2 * (1.0 / 120.0 - x2 * (1.0 / 5040.0 - x2 * (1.0 / 362880.0 - x2 / 39916800.0)))))
+}
+
+fn poly_cos(angle f64) f64 {
+    << poly_sin(angle + 1.5707963267948966)
+}
+
+fn rmsnorm(out $&[]f64, x &[]f64, w &[]f64, w_off int, n int) {
+    $ss := 0.0
+    $i := 0
+    while i < n {
+        v := x[i]
+        ss += v * v
+        i += 1
+    }
+    inv := 1.0 / math.sqrt(ss / f64(n) + 1.0e-5)
+    i = 0
+    while i < n {
+        out[i] = x[i] * inv * w[w_off + i]
+        i += 1
+    }
+}
+
+fn q8_gemv(out $&[]f64, x &[]f64, qw &[]int, qs &[]f64, w_off int, s_off int, rows int, cols int) {
+    gs := 16
+    g_per_row := cols / gs
+    $r := 0
+    while r < rows {
+        $acc := 0.0
+        row_w := w_off + r * cols
+        row_s := s_off + r * g_per_row
+        $g := 0
+        while g < g_per_row {
+            base := row_w + g * gs
+            $dot := 0.0
+            $k := 0
+            while k < gs {
+                dot += f64(qw[base + k]) * x[g * gs + k]
+                k += 1
+            }
+            acc += dot * qs[row_s + g]
+            g += 1
+        }
+        out[r] = acc
+        r += 1
+    }
+}
+
+fn main() int {
+    dim := 64
+    hidden := 128
+    n_heads := 4
+    head_dim := 16
+    seq_len := 32
+    layers := 2
+    vocab := 64
+    gs := 16
+
+    $rng := 20261205
+
+    // Token embedding table: vocab * dim
+    $tok_emb := []f64{}
+    $i := 0
+    while i < vocab * dim {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        tok_emb.push(f64((rng % 201) - 100) / 1000.0)
+        i += 1
+    }
+
+    // RMSNorm weights: layers * 2 * dim + dim (final)
+    $rms_w := []f64{}
+    i = 0
+    while i < (layers * 2 + 1) * dim {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        rms_w.push(0.8 + f64(rng % 41) / 100.0)
+        i += 1
+    }
+
+    // Layer Q8 weights: wq(dim*dim), wk(dim*dim), wv(dim*dim), wo(dim*dim),
+    // w1(hidden*dim), w2(dim*hidden), w3(hidden*dim)
+    layer_w_elems := 4 * dim * dim + 3 * hidden * dim
+    cls_w_elems := vocab * dim
+    total_w := layers * layer_w_elems + cls_w_elems
+    total_s := total_w / gs
+
+    $qw := []int{}
+    i = 0
+    while i < total_w {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        qw.push((rng & 127) - 64)
+        i += 1
+    }
+    $qs := []f64{}
+    i = 0
+    while i < total_s {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        qs.push((0.5 + f64(rng % 51) / 100.0) / 512.0)
+        i += 1
+    }
+
+    // Precompute RoPE sin/cos table for seq_len * (head_dim/2)
+    half_hd := head_dim / 2
+    $rope_cos := []f64{}
+    $rope_sin := []f64{}
+    $pos := 0
+    while pos < seq_len {
+        $j := 0
+        while j < half_hd {
+            // Rational inv_freq approximation: 1 / (1 + 2^j)
+            $denom := 1.0
+            $p2 := 1
+            $s := 0
+            while s < j {
+                p2 *= 2
+                s += 1
+            }
+            denom = f64(p2)
+            theta := f64(pos) / denom
+            rope_cos.push(poly_cos(theta))
+            rope_sin.push(poly_sin(theta))
+            j += 1
+        }
+        pos += 1
+    }
+
+    // Activation buffers & KV cache
+    $x := []f64{}
+    $xb := []f64{}
+    $xb2 := []f64{}
+    $q := []f64{}
+    $k := []f64{}
+    $v := []f64{}
+    $att := []f64{}
+    $hb := []f64{}
+    $hb2 := []f64{}
+    $logits := []f64{}
+    i = 0
+    while i < dim {
+        x.push(0.0)
+        xb.push(0.0)
+        xb2.push(0.0)
+        q.push(0.0)
+        k.push(0.0)
+        v.push(0.0)
+        i += 1
+    }
+    i = 0
+    while i < seq_len {
+        att.push(0.0)
+        i += 1
+    }
+    i = 0
+    while i < hidden {
+        hb.push(0.0)
+        hb2.push(0.0)
+        i += 1
+    }
+    i = 0
+    while i < vocab {
+        logits.push(0.0)
+        i += 1
+    }
+
+    $k_cache := []f64{}
+    $v_cache := []f64{}
+    i = 0
+    while i < layers * seq_len * dim {
+        k_cache.push(0.0)
+        v_cache.push(0.0)
+        i += 1
+    }
+
+    $argmax_sum := 0
+    $logit_sum := 0.0
+    $token := 7
+    inv_sqrt_hd := 1.0 / math.sqrt(f64(head_dim))
+
+    // Run 16 autoregressive sequences of length 32 (512 token steps)
+    $seq_rep := 0
+    while seq_rep < 16 {
+        token = (token + seq_rep * 5 + 3) % vocab
+        pos = 0
+        while pos < seq_len {
+            i = 0
+            while i < dim {
+                x[i] = tok_emb[token * dim + i]
+                i += 1
+            }
+
+            $l := 0
+            while l < layers {
+                lw_base := l * layer_w_elems
+                ls_base := lw_base / gs
+                rm_att_off := l * 2 * dim
+                rm_ffn_off := rm_att_off + dim
+
+                rmsnorm($&xb, &x, &rms_w, rm_att_off, dim)
+
+                wq_off := lw_base
+                wk_off := wq_off + dim * dim
+                wv_off := wk_off + dim * dim
+                wo_off := wv_off + dim * dim
+                w1_off := wo_off + dim * dim
+                w2_off := w1_off + hidden * dim
+                w3_off := w2_off + dim * hidden
+
+                q8_gemv($&q, &xb, &qw, &qs, wq_off, wq_off / gs, dim, dim)
+                q8_gemv($&k, &xb, &qw, &qs, wk_off, wk_off / gs, dim, dim)
+                q8_gemv($&v, &xb, &qw, &qs, wv_off, wv_off / gs, dim, dim)
+
+                // RoPE rotation
+                $h := 0
+                while h < n_heads {
+                    base_h := h * head_dim
+                    $j := 0
+                    while j < half_hd {
+                        cr := rope_cos[pos * half_hd + j]
+                        sr := rope_sin[pos * half_hd + j]
+                        idx0 := base_h + 2 * j
+                        idx1 := idx0 + 1
+                        q0 := q[idx0]
+                        q1 := q[idx1]
+                        q[idx0] = q0 * cr - q1 * sr
+                        q[idx1] = q0 * sr + q1 * cr
+                        k0 := k[idx0]
+                        k1 := k[idx1]
+                        k[idx0] = k0 * cr - k1 * sr
+                        k[idx1] = k0 * sr + k1 * cr
+                        j += 1
+                    }
+                    h += 1
+                }
+
+                // Store into KV cache
+                kv_off := (l * seq_len + pos) * dim
+                i = 0
+                while i < dim {
+                    k_cache[kv_off + i] = k[i]
+                    v_cache[kv_off + i] = v[i]
+                    i += 1
+                }
+
+                // Multi-head attention
+                h = 0
+                while h < n_heads {
+                    base_h := h * head_dim
+                    $t := 0
+                    $max_a := -1.0e9
+                    while t <= pos {
+                        tk_off := (l * seq_len + t) * dim + base_h
+                        $dot := 0.0
+                        $d := 0
+                        while d < head_dim {
+                            dot += q[base_h + d] * k_cache[tk_off + d]
+                            d += 1
+                        }
+                        sc := dot * inv_sqrt_hd
+                        att[t] = sc
+                        if sc > max_a {
+                            max_a = sc
+                        }
+                        t += 1
+                    }
+                    $esum := 0.0
+                    t = 0
+                    while t <= pos {
+                        ev := poly_exp(att[t] - max_a)
+                        att[t] = ev
+                        esum += ev
+                        t += 1
+                    }
+                    inv_esum := 1.0 / esum
+                    $d := 0
+                    while d < head_dim {
+                        $wsum := 0.0
+                        t = 0
+                        while t <= pos {
+                            tv_off := (l * seq_len + t) * dim + base_h
+                            wsum += (att[t] * inv_esum) * v_cache[tv_off + d]
+                            t += 1
+                        }
+                        xb[base_h + d] = wsum
+                        d += 1
+                    }
+                    h += 1
+                }
+
+                q8_gemv($&xb2, &xb, &qw, &qs, wo_off, wo_off / gs, dim, dim)
+                i = 0
+                while i < dim {
+                    x[i] += xb2[i]
+                    i += 1
+                }
+
+                // FFN block
+                rmsnorm($&xb, &x, &rms_w, rm_ffn_off, dim)
+                q8_gemv($&hb, &xb, &qw, &qs, w1_off, w1_off / gs, hidden, dim)
+                q8_gemv($&hb2, &xb, &qw, &qs, w3_off, w3_off / gs, hidden, dim)
+                i = 0
+                while i < hidden {
+                    // Algebraic SiLU-like gate: v * (0.5 + 0.5 * v / (1 + |v|))
+                    v1 := hb[i]
+                    sig := 0.5 + 0.5 * v1 / (1.0 + math.abs(v1))
+                    hb[i] = (v1 * sig) * hb2[i]
+                    i += 1
+                }
+                q8_gemv($&xb2, &hb, &qw, &qs, w2_off, w2_off / gs, dim, hidden)
+                i = 0
+                while i < dim {
+                    x[i] += xb2[i]
+                    i += 1
+                }
+
+                l += 1
+            }
+
+            rmsnorm($&xb, &x, &rms_w, layers * 2 * dim, dim)
+            cls_off := layers * layer_w_elems
+            q8_gemv($&logits, &xb, &qw, &qs, cls_off, cls_off / gs, vocab, dim)
+
+            $best_id := 0
+            $best_val := logits[0]
+            i = 1
+            while i < vocab {
+                if logits[i] > best_val {
+                    best_val = logits[i]
+                    best_id = i
+                }
+                i += 1
+            }
+            argmax_sum += best_id
+            logit_sum += math.abs(best_val)
+            token = (best_id + pos + 1) % vocab
+            pos += 1
+        }
+        seq_rep += 1
+    }
+
+    println(argmax_sum)
+    println(int(math.floor(logit_sum * 1000.0 + 0.5)))
+    << 0
+}

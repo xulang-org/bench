@@ -1,0 +1,224 @@
+@main
+
+// GAPBS-style degree-oriented Triangle Counting.
+// Undirected graph N=4,096, ~65,536 raw edges -> deduplicate & orient from lower (deg, id) to higher,
+// sort adjacency lists, and count triangles via two-pointer sorted-list merge x 12 passes.
+
+fn sort_slice(arr $&[]int, lo int, hi int) {
+    $i := lo + 1
+    while i < hi {
+        key := arr[i]
+        $j := i - 1
+        while j >= lo && arr[j] > key {
+            arr[j + 1] = arr[j]
+            j -= 1
+        }
+        arr[j + 1] = key
+        i += 1
+    }
+}
+
+fn main() int {
+    mod_v := 1000000007
+    n := 4096
+    raw_m := 65536
+
+    $raw_u := []int{}
+    $raw_v := []int{}
+    $raw_deg := []int{}
+    $i := 0
+    while i < n {
+        raw_deg.push(0)
+        i += 1
+    }
+
+    // Generate undirected edges with cluster/hub skew so triangles are dense
+    $rng := 77112233
+    i = 0
+    while i < raw_m {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        $u := 0
+        $v := 0
+        if (rng & 3) != 0 {
+            // Clustered community of 512 nodes
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            base := ((rng >> 12) & 7) * 512
+            u = base + (rng & 255)
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            v = base + (rng & 255)
+        } else {
+            u = (rng >> 8) & 4095
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            v = (rng >> 8) & 4095
+        }
+        if u == v {
+            v = (v + 1) & 4095
+        }
+        if u > v {
+            t := u
+            u = v
+            v = t
+        }
+        raw_u.push(u)
+        raw_v.push(v)
+        raw_deg[u] += 1
+        raw_deg[v] += 1
+        i += 1
+    }
+
+    // Build undirected adjacency CSR to deduplicate edges cleanly
+    $u_ptr := []int{}
+    $u_cur := []int{}
+    u_ptr.push(0)
+    $acc := 0
+    i = 0
+    while i < n {
+        u_cur.push(acc)
+        acc += raw_deg[i]
+        u_ptr.push(acc)
+        i += 1
+    }
+    $u_adj := []int{}
+    i = 0
+    while i < acc {
+        u_adj.push(0)
+        i += 1
+    }
+    i = 0
+    while i < raw_m {
+        u := raw_u[i]
+        v := raw_v[i]
+        u_adj[u_cur[u]] = v
+        u_cur[u] += 1
+        u_adj[u_cur[v]] = u
+        u_cur[v] += 1
+        i += 1
+    }
+
+    // Sort and deduplicate each vertex's undirected list to compute true degrees
+    $true_deg := []int{}
+    $dedup_end := []int{}
+    i = 0
+    while i < n {
+        beg := u_ptr[i]
+        end_p := u_ptr[i + 1]
+        sort_slice($&u_adj, beg, end_p)
+        $w := beg
+        $r := beg
+        $prev := -1
+        while r < end_p {
+            val := u_adj[r]
+            if val != prev {
+                u_adj[w] = val
+                w += 1
+                prev = val
+            }
+            r += 1
+        }
+        dedup_end.push(w)
+        true_deg.push(w - beg)
+        i += 1
+    }
+
+    // Orient edges from lower (true_deg, id) to higher (true_deg, id)
+    $dir_deg := []int{}
+    i = 0
+    while i < n {
+        dir_deg.push(0)
+        i += 1
+    }
+    $u := 0
+    while u < n {
+        du := true_deg[u]
+        $r := u_ptr[u]
+        end_p := dedup_end[u]
+        while r < end_p {
+            v := u_adj[r]
+            dv := true_deg[v]
+            if du < dv || (du == dv && u < v) {
+                dir_deg[u] += 1
+            }
+            r += 1
+        }
+        u += 1
+    }
+
+    $row_ptr := []int{}
+    row_ptr.push(0)
+    $dir_m := 0
+    i = 0
+    while i < n {
+        dir_m += dir_deg[i]
+        row_ptr.push(dir_m)
+        i += 1
+    }
+    $col_idx := []int{}
+    i = 0
+    while i < dir_m {
+        col_idx.push(0)
+        i += 1
+    }
+    u = 0
+    while u < n {
+        du := true_deg[u]
+        $w := row_ptr[u]
+        $r := u_ptr[u]
+        end_p := dedup_end[u]
+        while r < end_p {
+            v := u_adj[r]
+            dv := true_deg[v]
+            if du < dv || (du == dv && u < v) {
+                col_idx[w] = v
+                w += 1
+            }
+            r += 1
+        }
+        sort_slice($&col_idx, row_ptr[u], w)
+        u += 1
+    }
+
+    // Count triangles via two-pointer intersection x 12 passes
+    $total_tris := 0
+    $ck := 0
+    $pass := 0
+    while pass < 24 {
+        $tris := 0
+        $h := 0
+        u = 0
+        while u < n {
+            u_beg := row_ptr[u]
+            u_end := row_ptr[u + 1]
+            $ei := u_beg
+            while ei < u_end {
+                v := col_idx[ei]
+                v_beg := row_ptr[v]
+                v_end := row_ptr[v + 1]
+                $p1 := u_beg
+                $p2 := v_beg
+                while p1 < u_end && p2 < v_end {
+                    a := col_idx[p1]
+                    b := col_idx[p2]
+                    if a == b {
+                        tris += 1
+                        h = (h * 33 + a + u + pass) % mod_v
+                        p1 += 1
+                        p2 += 1
+                    } else if a < b {
+                        p1 += 1
+                    } else {
+                        p2 += 1
+                    }
+                }
+                ei += 1
+            }
+            u += 1
+        }
+        total_tris += tris
+        ck = (ck * 31 + h) % mod_v
+        pass += 1
+    }
+
+    println(total_tris)
+    println(ck)
+    << 0
+}

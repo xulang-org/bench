@@ -87,6 +87,36 @@
 | `parallel_mapreduce` | [并发流水线](graphics_ai/README.md) 8 Worker 并发 MapReduce 通道扇出与归约 | `parallel_mapreduce.xu` | Go / Rust |
 | `regexp_log_ops` | 标准库正则日志匹配、切分与分组替换（1200 轮 × 36 行） | `regexp_log_ops.xu` | Go / C(PCRE2) / Rust(`regex`) / Swift(macOS) |
 | `regexp_search_cap` | 标准库正则大文本预过滤、多组捕获与 Unicode 搜索 | `regexp_search_cap.xu` | Go / C(PCRE2) / Rust(`regex`) / Swift(macOS) |
+| `bpe_tokenizer` | 字节对编码（BPE）词表训练与编解码（64 规则 × 32KB） | `bpe_tokenizer.xu` | Go / C / Rust / Swift |
+| `llama_quant_infer` | Llama 2 风格 int8 量化 Transformer 推理（RMSNorm/RoPE/SwiGLU/GQA） | `llama_quant_infer.xu` | Go / C / Rust / Swift |
+| `hnsw_ann_search` | HNSW 分层可导航小世界向量近似最近邻（2000 向量 × 32 维） | `hnsw_ann_search.xu` | Go / C / Rust / Swift |
+| `qoi_image_codec` | QOI 无损真彩色图像编解码与像素环校验（192×192 RGBA） | `qoi_image_codec.xu` | Go / C / Rust / Swift |
+| `jpeg_dct_rle` | JPEG 8×8 二维定点 DCT、量化、ZigZag 与 RLE 编解码（16 帧） | `jpeg_dct_rle.xu` | Go / C / Rust / Swift |
+| `audio_biquad_dsp` | 立体声 Biquad IIR 双二阶滤波与 RMS 限幅（4 级 × 12 万样本） | `audio_biquad_dsp.xu` | Go / C / Rust / Swift |
+| `deflate_codec` | DEFLATE LZ77 哈希匹配 + Huffman 压缩解压缩校验（32KB × 12） | `deflate_codec.xu` | Go / C / Rust / Swift |
+| `gapbs_pagerank` | GAPBS PageRank 幂迭代（8192 节点 × 98k 边 × 150 轮） | `gapbs_pagerank.xu` | Go / C / Rust / Swift |
+| `gapbs_sssp_dijkstra` | GAPBS 带权有向图 Dijkstra 最短路堆查询（4096 节点 × 16 源） | `gapbs_sssp_dijkstra.xu` | Go / C / Rust / Swift |
+| `gapbs_triangle_count` | GAPBS 无向图有序度数定向（DODG）三角形计数（8192 节点） | `gapbs_triangle_count.xu` | Go / C / Rust / Swift |
+| `riscv32_emulator` | RV32I RISC-V 寄存器级指令模拟器执行矩阵/排序载荷（300 万条） | `riscv32_emulator.xu` | Go / C / Rust / Swift |
+| `awfy_deltablue` | AWFY DeltaBlue 增量局部传播约束求解器（40 轮 × 512 变量） | `awfy_deltablue.xu` | Go / C / Rust / Swift |
+| `awfy_havlak` | AWFY Havlak 控制流图支配树与可约/不可约循环识别 | `awfy_havlak.xu` | Go / C / Rust / Swift |
+| `cdcl_sat_solver` | CDCL 布尔可满足性求解器（2-WL 监测字面与 1-UIP 冲突学习） | `cdcl_sat_solver.xu` | Go / C / Rust / Swift |
+| `smith_waterman` | Gotoh 仿射空位 Smith-Waterman DNA 局部序列比对（120 对 × 256 bp） | `smith_waterman.xu` | Go / C / Rust / Swift |
+| `bwt_fm_index` | BWT 倍增后缀数组 + 采样 Occ 表 FM-Index 基因检索（40k 次） | `bwt_fm_index.xu` | Go / C / Rust / Swift |
+| `rtree_geospatial` | 二维 R-Tree 空间索引构建、窗口相交与 Top-4 kNN（1 万框） | `rtree_geospatial.xu` | Go / C / Rust / Swift |
+| `ip_radix_lpm` | IPv4 CIDR 二叉基数树最长前缀匹配与前缀更新（40 万次） | `ip_radix_lpm.xu` | Go / C / Rust / Swift |
+| `reed_solomon_gf256` | `RS(14,10)` GF(2^8) Cauchy 纠删码、矩阵求逆与 4 路重建（64 条带） | `reed_solomon_gf256.xu` | Go / C / Rust / Swift |
+| `flexbox_layout` | Q8 定点 CSS Flexbox 两阶段布局引擎（1024 节点 × 480 帧） | `flexbox_layout.xu` | Go / C / Rust / Swift |
+| `markdown_render` | CommonMark 子集块/行内 Markdown 解析与 HTML 转义（32 KiB × 40） | `markdown_render.xu` | Go / C / Rust / Swift |
+| `chess_alphabeta` | 国际象棋 Alpha-Beta 搜索（深 4）+ 静态搜索与 Zobrist TT（6 局） | `chess_alphabeta.xu` | Go / C / Rust / Swift |
+| `des_network_sim` | 二叉堆离散事件 32 节点网格网络分组交换仿真（65,000 包） | `des_network_sim.xu` | Go / C / Rust / Swift |
+| `lbm_fluid_2d` | D2Q9 BGK 格子玻尔兹曼 2D 流体腔与圆柱绕流（64×64 × 140 步） | `lbm_fluid_2d.xu` | Go / C / Rust / Swift |
+| `blackscholes_opt` | Black-Scholes 欧式期权定价（纯代数 Horner `exp`/`ln` + CNDF，25 万例） | `blackscholes_opt.xu` | Go / C / Rust / Swift |
+| `mlkem_ntt` | NIST ML-KEM Z_3329[X]/(X^256+1) NTT/INTT 与 k=3 矩阵乘（800 轮） | `mlkem_ntt.xu` | Go / C / Rust / Swift |
+| `related_post_gen` | Zipf 标签倒排索引与 Top-5 相关文章共现推荐（4000 篇 × 96 标签） | `related_post_gen.xu` | Go / C / Rust / Swift |
+| `raft_sim` | 5 节点 Raft 分布式共识选举、日志复制与分区仿真（24,000 ticks） | `raft_sim.xu` | Go / C / Rust / Swift |
+| `onebrc_parallel` | 1BRC 启发 8-worker 并发气象 CSV 行生成、解析与聚合（314 万行） | `onebrc_parallel.xu` | Go / Rust |
+| `resp_kv_concurrent` | 8-worker 并发 Redis RESP2 协议解析、KV 执行与响应编码（131 万次） | `resp_kv_concurrent.xu` | Go / Rust |
 
 规则：同算法直译，`int` = i64，计数用 `while`，stdout checksum 必须逐字节一致。不是各语言最快写法（Go 不用 `for range` 特化、C 不做手写 SIMD）。跨语言测量方法见[根 README](../../README.md#测量口径)：整程序 wall、best+median、峰值 RSS + CPU(user+sys)、可选 `--discard-first`。结果仅覆盖这些负载与所测环境。
 

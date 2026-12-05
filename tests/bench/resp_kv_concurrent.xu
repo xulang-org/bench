@@ -1,0 +1,369 @@
+@main
+
+// 8-worker sharded Redis RESP KV engine (zero sockets).
+// 64 batches x 20,480 RESP2 commands (SET/GET/INCR/DEL) parsed from wire bytes,
+// applied against open-addressed per-batch KV tables, and serialized back to RESP2 replies.
+
+fn append_int_bytes(buf $&[]int, pos int, val int) int {
+    $p := pos
+    $v := val
+    if v == 0 {
+        buf[p] = 48
+        << p + 1
+    }
+    if v < 0 {
+        buf[p] = 45
+        p += 1
+        v = 0 - v
+    }
+    $div := 1
+    while v / div >= 10 {
+        div = div * 10
+    }
+    while div > 0 {
+        buf[p] = 48 + (v / div)
+        p += 1
+        v = v % div
+        div = div / 10
+    }
+    << p
+}
+
+fn worker(job_ch chan int, res_ch chan int) {
+    mod_v := 1000000007
+    n_cmds := 20480
+    ht_cap := 1024
+
+    $ht_state := []int{} // 0=empty, 1=occupied, 2=tombstone
+    $ht_key := []int{}
+    $ht_val := []int{}
+    $i := 0
+    while i < ht_cap {
+        ht_state.push(0)
+        ht_key.push(0)
+        ht_val.push(0)
+        i += 1
+    }
+
+    $cmd_buf := []int{}
+    $resp_buf := []int{}
+    i = 0
+    while i < 64 {
+        cmd_buf.push(0)
+        resp_buf.push(0)
+        i += 1
+    }
+
+    while true {
+        tid := <-job_ch
+        if tid < 0 {
+            <<
+        }
+
+        i = 0
+        while i < ht_cap {
+            ht_state[i] = 0
+            ht_key[i] = 0
+            ht_val[i] = 0
+            i += 1
+        }
+
+        $rng := (tid + 1) * 1000003 + 314159
+        $lh := tid + 1
+        $ci := 0
+        while ci < n_cmds {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            op := (rng >> 8) & 3 // 0=SET, 1=GET, 2=INCR, 3=DEL
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            kid := (rng >> 8) & 511
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            val := (rng >> 8) % 100000
+
+            // Serialize RESP2 request into cmd_buf: *<argc>\r\n$3\r\n<CMD>\r\n$5\r\nK0ddd\r\n...
+            $cp := 0
+            cmd_buf[cp] = 42 // '*'
+            if op == 0 { cmd_buf[cp + 1] = 51 } else { cmd_buf[cp + 1] = 50 }
+            cmd_buf[cp + 2] = 13
+            cmd_buf[cp + 3] = 10
+            cp += 4
+
+            if op == 0 {
+                // $3\r\nSET\r\n
+                cmd_buf[cp] = 36
+                cmd_buf[cp + 1] = 51
+                cmd_buf[cp + 2] = 13
+                cmd_buf[cp + 3] = 10
+                cmd_buf[cp + 4] = 83
+                cmd_buf[cp + 5] = 69
+                cmd_buf[cp + 6] = 84
+                cmd_buf[cp + 7] = 13
+                cmd_buf[cp + 8] = 10
+                cp += 9
+            } else if op == 1 {
+                // $3\r\nGET\r\n
+                cmd_buf[cp] = 36
+                cmd_buf[cp + 1] = 51
+                cmd_buf[cp + 2] = 13
+                cmd_buf[cp + 3] = 10
+                cmd_buf[cp + 4] = 71
+                cmd_buf[cp + 5] = 69
+                cmd_buf[cp + 6] = 84
+                cmd_buf[cp + 7] = 13
+                cmd_buf[cp + 8] = 10
+                cp += 9
+            } else if op == 2 {
+                // $4\r\nINCR\r\n
+                cmd_buf[cp] = 36
+                cmd_buf[cp + 1] = 52
+                cmd_buf[cp + 2] = 13
+                cmd_buf[cp + 3] = 10
+                cmd_buf[cp + 4] = 73
+                cmd_buf[cp + 5] = 78
+                cmd_buf[cp + 6] = 67
+                cmd_buf[cp + 7] = 82
+                cmd_buf[cp + 8] = 13
+                cmd_buf[cp + 9] = 10
+                cp += 10
+            } else {
+                // $3\r\nDEL\r\n
+                cmd_buf[cp] = 36
+                cmd_buf[cp + 1] = 51
+                cmd_buf[cp + 2] = 13
+                cmd_buf[cp + 3] = 10
+                cmd_buf[cp + 4] = 68
+                cmd_buf[cp + 5] = 69
+                cmd_buf[cp + 6] = 76
+                cmd_buf[cp + 7] = 13
+                cmd_buf[cp + 8] = 10
+                cp += 9
+            }
+
+            // Key: $4\r\nKddd\r\n
+            cmd_buf[cp] = 36
+            cmd_buf[cp + 1] = 52
+            cmd_buf[cp + 2] = 13
+            cmd_buf[cp + 3] = 10
+            cmd_buf[cp + 4] = 75
+            cmd_buf[cp + 5] = 48 + (kid / 100)
+            cmd_buf[cp + 6] = 48 + ((kid / 10) % 10)
+            cmd_buf[cp + 7] = 48 + (kid % 10)
+            cmd_buf[cp + 8] = 13
+            cmd_buf[cp + 9] = 10
+            cp += 10
+
+            if op == 0 {
+                // Fixed 5-digit value: $5\r\nddddd\r\n
+                cmd_buf[cp] = 36
+                cmd_buf[cp + 1] = 53
+                cmd_buf[cp + 2] = 13
+                cmd_buf[cp + 3] = 10
+                cmd_buf[cp + 4] = 48 + (val / 10000)
+                cmd_buf[cp + 5] = 48 + ((val / 1000) % 10)
+                cmd_buf[cp + 6] = 48 + ((val / 100) % 10)
+                cmd_buf[cp + 7] = 48 + ((val / 10) % 10)
+                cmd_buf[cp + 8] = 48 + (val % 10)
+                cmd_buf[cp + 9] = 13
+                cmd_buf[cp + 10] = 10
+                cp += 11
+            }
+
+            // Parse RESP2 command bytes back out of cmd_buf
+            $p := 1
+            argc := cmd_buf[p] - 48
+            p += 3 // skip \r\n
+            p += 1 // skip '$'
+            cmd_len := cmd_buf[p] - 48
+            p += 3 // skip \r\n
+            cmd_c0 := cmd_buf[p]
+            p += cmd_len + 2
+
+            p += 1 // skip '$'
+            key_len := cmd_buf[p] - 48
+            p += 3
+            $kh := 2166136261
+            $k_end := p + key_len
+            while p < k_end {
+                kh = ((kh ^ cmd_buf[p]) * 16777619) & 2147483647
+                p += 1
+            }
+            p += 2
+
+            $pval := 0
+            if argc == 3 {
+                p += 1 // '$'
+                $vlen := 0
+                while cmd_buf[p] != 13 {
+                    vlen = vlen * 10 + (cmd_buf[p] - 48)
+                    p += 1
+                }
+                p += 2
+                $vend := p + vlen
+                while p < vend {
+                    pval = pval * 10 + (cmd_buf[p] - 48)
+                    p += 1
+                }
+            }
+
+            // Hash table lookup / update (key stored as `kh`, since 512 keys give unique hashes + exact integer compare)
+            $slot := kh & 1023
+            $first_tomb := -1
+            $found := -1
+            $step := 0
+            while step < ht_cap {
+                st := ht_state[slot]
+                if st == 0 {
+                    <-
+                } else if st == 2 {
+                    if first_tomb == -1 { first_tomb = slot }
+                } else if ht_key[slot] == kh {
+                    found = slot
+                    <-
+                }
+                slot = (slot + 1) & 1023
+                step += 1
+            }
+
+            // Serialize RESP2 response
+            $rp := 0
+            if cmd_c0 == 83 {
+                // SET
+                $dst := found
+                if dst == -1 {
+                    if first_tomb != -1 { dst = first_tomb } else { dst = slot }
+                    ht_state[dst] = 1
+                    ht_key[dst] = kh
+                }
+                ht_val[dst] = pval
+                resp_buf[0] = 43
+                resp_buf[1] = 79
+                resp_buf[2] = 75
+                resp_buf[3] = 13
+                resp_buf[4] = 10 // +OK\r\n
+                rp = 5
+            } else if cmd_c0 == 71 {
+                // GET
+                if found == -1 {
+                    resp_buf[0] = 36
+                    resp_buf[1] = 45
+                    resp_buf[2] = 49
+                    resp_buf[3] = 13
+                    resp_buf[4] = 10 // $-1\r\n
+                    rp = 5
+                } else {
+                    gv := ht_val[found]
+                    resp_buf[0] = 36
+                    $nd := 1
+                    $tmp_v := gv
+                    if tmp_v < 0 { tmp_v = 0 - tmp_v }
+                    while tmp_v >= 10 {
+                        nd += 1
+                        tmp_v = tmp_v / 10
+                    }
+                    lp := append_int_bytes($&resp_buf, 1, nd)
+                    resp_buf[lp] = 13
+                    resp_buf[lp + 1] = 10
+                    rp = append_int_bytes($&resp_buf, lp + 2, gv)
+                    resp_buf[rp] = 13
+                    resp_buf[rp + 1] = 10
+                    rp += 2
+                }
+            } else if cmd_c0 == 73 {
+                // INCR
+                $dst := found
+                if dst == -1 {
+                    if first_tomb != -1 { dst = first_tomb } else { dst = slot }
+                    ht_state[dst] = 1
+                    ht_key[dst] = kh
+                    ht_val[dst] = 0
+                }
+                ht_val[dst] += 1
+                resp_buf[0] = 58 // ':'
+                rp = append_int_bytes($&resp_buf, 1, ht_val[dst])
+                resp_buf[rp] = 13
+                resp_buf[rp + 1] = 10
+                rp += 2
+            } else {
+                // DEL
+                $deleted := 0
+                if found != -1 {
+                    ht_state[found] = 2
+                    deleted = 1
+                }
+                resp_buf[0] = 58
+                resp_buf[1] = 48 + deleted
+                resp_buf[2] = 13
+                resp_buf[3] = 10
+                rp = 4
+            }
+
+            // Digest serialized reply
+            $rh := rp
+            $bi := 0
+            while bi < rp {
+                rh = (rh * 37 + resp_buf[bi]) % mod_v
+                bi += 1
+            }
+            lh = (lh * 131 + rh) % mod_v
+            ci += 1
+        }
+        res_ch <- (lh * 128 + tid)
+    }
+}
+
+fn main() int {
+    mod_v := 1000000007
+    n_workers := 8
+    n_batches := 64
+
+    $job_chs := []chan int{}
+    $w := 0
+    while w < n_workers {
+        job_chs.push(chan int{cap: 16})
+        w += 1
+    }
+    res_ch := chan int{cap: 64}
+
+    w = 0
+    while w < n_workers {
+        xu worker(job_chs[w], res_ch)
+        w += 1
+    }
+
+    $tid := 0
+    while tid < n_batches {
+        job_chs[tid & 7] <- tid
+        tid += 1
+    }
+    w = 0
+    while w < n_workers {
+        job_chs[w] <- -1
+        w += 1
+    }
+
+    $slot_hash := []int{}
+    tid = 0
+    while tid < n_batches {
+        slot_hash.push(0)
+        tid += 1
+    }
+
+    $done_cnt := 0
+    while done_cnt < n_batches {
+        packed := <-res_ch
+        rtid := packed & 127
+        rlh := packed >> 7
+        slot_hash[rtid] = rlh
+        done_cnt += 1
+    }
+
+    $ck := 0
+    tid = 0
+    while tid < n_batches {
+        ck = (ck * 31 + slot_hash[tid]) % mod_v
+        tid += 1
+    }
+
+    println(n_batches * 20480)
+    println(ck)
+    << 0
+}

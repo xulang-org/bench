@@ -1,0 +1,248 @@
+@main
+
+// Object-storage Reed-Solomon (n=14, k=10) erasure coding over GF(2^8) (poly 0x11d).
+// 64 stripes x 2,048 bytes/shard: Cauchy-like Vandermonde encode, drop 4 rotating shards,
+// invert 10x10 GF(2^8) matrix via Gaussian elimination, reconstruct & assert exact equality.
+
+fn gf_mul(a int, b int, gf_exp &[]int, gf_log &[]int) int {
+    if a == 0 || b == 0 { << 0 }
+    << gf_exp[gf_log[a] + gf_log[b]]
+}
+
+fn main() int {
+    mod_v := 1000000007
+    k := 10
+    n := 14
+    shard_sz := 2048
+    n_stripes := 64
+
+    // Build GF(2^8) exp/log tables with primitive polynomial 0x11d (285)
+    $gf_exp := []int{}
+    $gf_log := []int{}
+    $i := 0
+    while i < 512 { gf_exp.push(0)
+    i += 1 }
+    i = 0
+    while i < 256 { gf_log.push(0)
+    i += 1 }
+    $x := 1
+    i = 0
+    while i < 255 {
+        gf_exp[i] = x
+        gf_exp[i + 255] = x
+        gf_log[x] = i
+        x = x << 1
+        if x >= 256 { x = x ^ 285 }
+        i += 1
+    }
+
+    // Build 14x10 systematic generator matrix: top 10x10 identity, bottom 4x10 Cauchy matrix
+    // C[r][c] = 1 / (x_r ^ y_c) where x_r = r (0..3), y_c = 4 + c (4..13)
+    $enc_mat := []int{}
+    i = 0
+    while i < n * k { enc_mat.push(0)
+    i += 1 }
+    $r := 0
+    while r < k {
+        enc_mat[r * k + r] = 1
+        r += 1
+    }
+    r = 0
+    while r < 4 {
+        $c := 0
+        while c < k {
+            denom := r ^ (4 + c)
+            enc_mat[(k + r) * k + c] = gf_exp[255 - gf_log[denom]]
+            c += 1
+        }
+        r += 1
+    }
+
+    // Allocate buffers
+    $data := []int{}
+    $shards := []int{}
+    $rec := []int{}
+    i = 0
+    while i < k * shard_sz { data.push(0)
+    i += 1 }
+    i = 0
+    while i < n * shard_sz { shards.push(0)
+    i += 1 }
+    i = 0
+    while i < k * shard_sz { rec.push(0)
+    i += 1 }
+
+    $sub_mat := []int{}
+    $inv_mat := []int{}
+    i = 0
+    while i < k * k { sub_mat.push(0)
+    inv_mat.push(0)
+    i += 1 }
+    $surv := []int{}
+    i = 0
+    while i < k { surv.push(0)
+    i += 1 }
+
+    $rng := 246813579
+    $reconstructed_bytes := 0
+    $ck := 0
+    $stripe := 0
+    while stripe < n_stripes {
+        i = 0
+        while i < k * shard_sz {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            v := (rng >> 8) & 255
+            data[i] = v
+            shards[i] = v
+            i += 1
+        }
+
+        // Encode 4 parity shards
+        $p := 0
+        while p < 4 {
+            dst_off := (k + p) * shard_sz
+            i = 0
+            while i < shard_sz { shards[dst_off + i] = 0
+            i += 1 }
+            $c := 0
+            while c < k {
+                coef := enc_mat[(k + p) * k + c]
+                if coef != 0 {
+                    lc := gf_log[coef]
+                    src_off := c * shard_sz
+                    i = 0
+                    while i < shard_sz {
+                        d := data[src_off + i]
+                        if d != 0 {
+                            shards[dst_off + i] = shards[dst_off + i] ^ gf_exp[lc + gf_log[d]]
+                        }
+                        i += 1
+                    }
+                }
+                c += 1
+            }
+            p += 1
+        }
+
+        // Drop 4 rotating shards and select 10 survivors
+        drop_start := (stripe * 3) % n
+        $is_drop := []int{}
+        i = 0
+        while i < n { is_drop.push(0)
+        i += 1 }
+        $d := 0
+        while d < 4 {
+            is_drop[(drop_start + d) % n] = 1
+            d += 1
+        }
+        $si := 0
+        i = 0
+        while i < n {
+            if is_drop[i] == 0 {
+                surv[si] = i
+                si += 1
+            }
+            i += 1
+        }
+
+        // Build 10x10 submatrix from survivors and invert over GF(2^8)
+        r = 0
+        while r < k {
+            sr := surv[r]
+            $c := 0
+            while c < k {
+                sub_mat[r * k + c] = enc_mat[sr * k + c]
+                if r == c { inv_mat[r * k + c] = 1 } else { inv_mat[r * k + c] = 0 }
+                c += 1
+            }
+            r += 1
+        }
+
+        $col := 0
+        while col < k {
+            $piv := col
+            while piv < k && sub_mat[piv * k + col] == 0 { piv += 1 }
+            if piv != col {
+                $c := 0
+                while c < k {
+                    t1 := sub_mat[col * k + c]
+                    sub_mat[col * k + c] = sub_mat[piv * k + c]
+                    sub_mat[piv * k + c] = t1
+                    t2 := inv_mat[col * k + c]
+                    inv_mat[col * k + c] = inv_mat[piv * k + c]
+                    inv_mat[piv * k + c] = t2
+                    c += 1
+                }
+            }
+            inv_p := gf_exp[255 - gf_log[sub_mat[col * k + col]]]
+            $c := 0
+            while c < k {
+                sub_mat[col * k + c] = gf_mul(sub_mat[col * k + c], inv_p, &gf_exp, &gf_log)
+                inv_mat[col * k + c] = gf_mul(inv_mat[col * k + c], inv_p, &gf_exp, &gf_log)
+                c += 1
+            }
+            r = 0
+            while r < k {
+                if r != col && sub_mat[r * k + col] != 0 {
+                    fac := sub_mat[r * k + col]
+                    c = 0
+                    while c < k {
+                        sub_mat[r * k + c] = sub_mat[r * k + c] ^ gf_mul(fac, sub_mat[col * k + c], &gf_exp, &gf_log)
+                        inv_mat[r * k + c] = inv_mat[r * k + c] ^ gf_mul(fac, inv_mat[col * k + c], &gf_exp, &gf_log)
+                        c += 1
+                    }
+                }
+                r += 1
+            }
+            col += 1
+        }
+
+        // Reconstruct original k data shards from survivors
+        r = 0
+        while r < k {
+            dst_off := r * shard_sz
+            i = 0
+            while i < shard_sz { rec[dst_off + i] = 0
+            i += 1 }
+            $c := 0
+            while c < k {
+                coef := inv_mat[r * k + c]
+                if coef != 0 {
+                    lc := gf_log[coef]
+                    src_off := surv[c] * shard_sz
+                    i = 0
+                    while i < shard_sz {
+                        sv := shards[src_off + i]
+                        if sv != 0 {
+                            rec[dst_off + i] = rec[dst_off + i] ^ gf_exp[lc + gf_log[sv]]
+                        }
+                        i += 1
+                    }
+                }
+                c += 1
+            }
+            r += 1
+        }
+
+        // Verify exact reconstruction
+        $h := 0
+        i = 0
+        while i < k * shard_sz {
+            if rec[i] != data[i] {
+                println(-1)
+                << 1
+            }
+            if (i & 31) == 0 {
+                h = (h * 131 + rec[i]) % mod_v
+            }
+            i += 1
+        }
+        reconstructed_bytes += k * shard_sz
+        ck = (ck * 31 + h) % mod_v
+        stripe += 1
+    }
+
+    println(reconstructed_bytes)
+    println(ck)
+    << 0
+}

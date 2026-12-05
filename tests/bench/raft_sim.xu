@@ -1,0 +1,374 @@
+@main
+
+// Deterministic 5-node Raft consensus protocol + replicated KV state machine simulator.
+// Simulates elections (RequestVote), log replication (AppendEntries), quorum commit,
+// 24 network partitions / packet-loss epochs, and ~4,000 KV commands across 9,000 ticks.
+
+fn main() int {
+    mod_v := 1000000007
+    n_nodes := 5
+    max_log := 32768
+    n_ticks := 24000
+
+    // Per-node Raft state: role 0=Follower, 1=Candidate, 2=Leader
+    $role := []int{}
+    $term := []int{}
+    $voted_for := []int{}
+    $votes_got := []int{}
+    $elec_timer := []int{}
+    $commit_idx := []int{}
+    $last_applied := []int{}
+    $log_len := []int{}
+    $isolated := []int{}
+
+    $log_term := []int{} // n_nodes * max_log
+    $log_cmd := []int{}  // n_nodes * max_log (packed: op*64*10000 + key*10000 + val)
+    $next_idx := []int{} // n_nodes * n_nodes
+    $match_idx := []int{}
+    $kv := []int{}       // n_nodes * 64 replicated KV stores
+
+    $i := 0
+    while i < n_nodes {
+        role.push(0)
+        term.push(0)
+        voted_for.push(-1)
+        votes_got.push(0)
+        elec_timer.push(5 + i * 3)
+        commit_idx.push(0)
+        last_applied.push(0)
+        log_len.push(1) // index 0 = sentinel entry (term 0)
+        isolated.push(0)
+        i += 1
+    }
+    i = 0
+    while i < n_nodes * max_log {
+        log_term.push(0)
+        log_cmd.push(0)
+        i += 1
+    }
+    i = 0
+    while i < n_nodes * n_nodes {
+        next_idx.push(1)
+        match_idx.push(0)
+        i += 1
+    }
+    i = 0
+    while i < n_nodes * 64 {
+        kv.push(0)
+        i += 1
+    }
+
+    // Message queue (compact fixed pool: at most ~20 messages in flight per tick)
+    q_cap := 128
+    // msg types: 0=ReqVote, 1=ReqVoteResp, 2=AppEnt, 3=AppEntResp
+    $m_type := []int{}
+    $m_src := []int{}
+    $m_dst := []int{}
+    $m_term := []int{}
+    $m_a := []int{} // prevIdx / granted / lastLogIdx
+    $m_b := []int{} // prevTerm / success / lastLogTerm
+    $m_c := []int{} // leaderCommit / entryTerm
+    $m_d := []int{} // hasEntry / entryCmd
+    $m_e := []int{} // entryCmd2 (leaderCommit when AppEnt)
+    $m_deliver := []int{}
+    i = 0
+    while i < q_cap {
+        m_type.push(0)
+        m_src.push(0)
+        m_dst.push(0)
+        m_term.push(0)
+        m_a.push(0)
+        m_b.push(0)
+        m_c.push(0)
+        m_d.push(0)
+        m_e.push(0)
+        m_deliver.push(-1)
+        i += 1
+    }
+
+    $rng := 718293045
+    $q_cnt := 0
+    $total_committed := 0
+    $ck := 0
+    $cur_leader := -1
+    $cmd_seq := 0
+
+    $tick := 0
+    while tick < n_ticks {
+        // Update deterministic network partition schedule (8 epochs isolating 1 or 2 nodes)
+        $ni := 0
+        while ni < n_nodes { isolated[ni] = 0
+        ni += 1 }
+        if (tick % 500) >= 220 && (tick % 500) < 280 {
+            epoch := tick / 500
+            bad1 := (epoch * 2) % n_nodes
+            isolated[bad1] = 1
+            if (epoch & 1) == 0 {
+                bad2 := (bad1 + 1) % n_nodes
+                isolated[bad2] = 1
+            }
+        }
+
+        // Submit 1 client KV command per tick when leader doesn't have large backlog
+        if cur_leader != -1 && role[cur_leader] == 2 && isolated[cur_leader] == 0 {
+            if log_len[cur_leader] - commit_idx[cur_leader] < 16 && log_len[cur_leader] < max_log - 2 {
+                rng = (rng * 1103515245 + 12345) & 2147483647
+                op := rng % 3
+                key := (rng >> 8) & 63
+                val := 1 + ((rng >> 14) % 997)
+                cmd := op * 640000 + key * 10000 + val
+                idx := log_len[cur_leader]
+                off := cur_leader * max_log + idx
+                log_term[off] = term[cur_leader]
+                log_cmd[off] = cmd
+                log_len[cur_leader] = idx + 1
+                match_idx[cur_leader * n_nodes + cur_leader] = idx
+                cmd_seq += 1
+            }
+        }
+
+        // Deliver messages due at or before `tick`
+        $qi := 0
+        while qi < q_cap {
+            if m_deliver[qi] != -1 && m_deliver[qi] <= tick {
+                mt := m_type[qi]
+                src := m_src[qi]
+                dst := m_dst[qi]
+                mterm := m_term[qi]
+                ma := m_a[qi]
+                mb := m_b[qi]
+                mc := m_c[qi]
+                md := m_d[qi]
+                me := m_e[qi]
+                m_deliver[qi] = -1
+
+                if isolated[src] == 0 && isolated[dst] == 0 {
+                    // Step down if incoming term > node's term
+                    if mterm > term[dst] {
+                        term[dst] = mterm
+                        role[dst] = 0
+                        voted_for[dst] = -1
+                        if dst == cur_leader { cur_leader = -1 }
+                    }
+
+                    if mt == 0 {
+                        // RequestVote: ma = lastLogIdx, mb = lastLogTerm
+                        my_last_idx := log_len[dst] - 1
+                        my_last_term := log_term[dst * max_log + my_last_idx]
+                        up_to_date := (mb > my_last_term) || (mb == my_last_term && ma >= my_last_idx)
+                        $granted := 0
+                        if mterm >= term[dst] && (voted_for[dst] == -1 || voted_for[dst] == src) && up_to_date {
+                            voted_for[dst] = src
+                            elec_timer[dst] = 18 + ((dst * 3 + (tick & 7)) % 7)
+                            granted = 1
+                        }
+                        // Enqueue ReqVoteResp
+                        $slot := 0
+                        while slot < q_cap && m_deliver[slot] != -1 { slot += 1 }
+                        if slot < q_cap {
+                            m_type[slot] = 1
+                            m_src[slot] = dst
+                            m_dst[slot] = src
+                            m_term[slot] = term[dst]
+                            m_a[slot] = granted
+                            m_b[slot] = 0
+                            m_c[slot] = 0
+                            m_d[slot] = 0
+                            m_e[slot] = 0
+                            m_deliver[slot] = tick + 1
+                        }
+                    } else if mt == 1 {
+                        // ReqVoteResp: ma = granted
+                        if role[dst] == 1 && mterm == term[dst] && ma == 1 {
+                            votes_got[dst] += 1
+                            if votes_got[dst] >= 3 {
+                                role[dst] = 2
+                                cur_leader = dst
+                                $p := 0
+                                while p < n_nodes {
+                                    next_idx[dst * n_nodes + p] = log_len[dst]
+                                    if p == dst {
+                                        match_idx[dst * n_nodes + p] = log_len[dst] - 1
+                                    } else {
+                                        match_idx[dst * n_nodes + p] = 0
+                                    }
+                                    p += 1
+                                }
+                            }
+                        }
+                    } else if mt == 2 {
+                        // AppendEntries: ma=prevIdx, mb=prevTerm, mc=entryTerm, md=entryCmd (0 if heartbeat), me=leaderCommit
+                        $ok := 0
+                        $ack_idx := log_len[dst] - 1
+                        if mterm >= term[dst] {
+                            role[dst] = 0
+                            elec_timer[dst] = 12 + ((dst * 5 + (tick & 7)) % 8)
+                            if ma < log_len[dst] && log_term[dst * max_log + ma] == mb {
+                                ok = 1
+                                if mc > 0 {
+                                    ni_idx := ma + 1
+                                    if ni_idx < max_log {
+                                        log_term[dst * max_log + ni_idx] = mc
+                                        log_cmd[dst * max_log + ni_idx] = md
+                                        log_len[dst] = ni_idx + 1
+                                    }
+                                    ack_idx = ma + 1
+                                } else {
+                                    ack_idx = ma
+                                }
+                                $new_c := me
+                                if log_len[dst] - 1 < new_c { new_c = log_len[dst] - 1 }
+                                if new_c > commit_idx[dst] { commit_idx[dst] = new_c }
+                            } else if ma < log_len[dst] {
+                                ack_idx = ma
+                            }
+                        }
+                        $slot := 0
+                        while slot < q_cap && m_deliver[slot] != -1 { slot += 1 }
+                        if slot < q_cap {
+                            m_type[slot] = 3
+                            m_src[slot] = dst
+                            m_dst[slot] = src
+                            m_term[slot] = term[dst]
+                            m_a[slot] = ok
+                            m_b[slot] = ack_idx
+                            m_c[slot] = 0
+                            m_d[slot] = 0
+                            m_e[slot] = 0
+                            m_deliver[slot] = tick + 1
+                        }
+                    } else {
+                        // AppEntResp: ma=ok, mb=ack_idx
+                        if role[dst] == 2 && mterm == term[dst] {
+                            idx_p := dst * n_nodes + src
+                            if ma == 1 {
+                                if mb > match_idx[idx_p] { match_idx[idx_p] = mb }
+                                if mb + 1 > next_idx[idx_p] { next_idx[idx_p] = mb + 1 }
+                                // Advance leader commit_idx
+                                $nn := log_len[dst] - 1
+                                while nn > commit_idx[dst] {
+                                    if log_term[dst * max_log + nn] == term[dst] {
+                                        $cnt := 0
+                                        $p := 0
+                                        while p < n_nodes {
+                                            if match_idx[dst * n_nodes + p] >= nn { cnt += 1 }
+                                            p += 1
+                                        }
+                                        if cnt >= 3 {
+                                            commit_idx[dst] = nn
+                                            <-
+                                        }
+                                    }
+                                    nn -= 1
+                                }
+                            } else {
+                                if mb > 0 && mb < next_idx[idx_p] {
+                                    next_idx[idx_p] = mb
+                                } else if next_idx[idx_p] > 1 {
+                                    next_idx[idx_p] -= 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            qi += 1
+        }
+
+        // Tick each node's election timer, leader replication, and apply committed entries
+        $nd := 0
+        while nd < n_nodes {
+            if role[nd] == 2 {
+                // Leader sends AppendEntries (1 entry per follower per tick)
+                $p := 0
+                while p < n_nodes {
+                    if p != nd {
+                        nx := next_idx[nd * n_nodes + p]
+                        prev_i := nx - 1
+                        prev_t := log_term[nd * max_log + prev_i]
+                        $et := 0
+                        $ec := 0
+                        if nx < log_len[nd] {
+                            et = log_term[nd * max_log + nx]
+                            ec = log_cmd[nd * max_log + nx]
+                        }
+                        $slot := 0
+                        while slot < q_cap && m_deliver[slot] != -1 { slot += 1 }
+                        if slot < q_cap {
+                            m_type[slot] = 2
+                            m_src[slot] = nd
+                            m_dst[slot] = p
+                            m_term[slot] = term[nd]
+                            m_a[slot] = prev_i
+                            m_b[slot] = prev_t
+                            m_c[slot] = et
+                            m_d[slot] = ec
+                            m_e[slot] = commit_idx[nd]
+                            m_deliver[slot] = tick + 1
+                        }
+                    }
+                    p += 1
+                }
+            } else {
+                elec_timer[nd] -= 1
+                if elec_timer[nd] <= 0 {
+                    // Start election
+                    term[nd] += 1
+                    role[nd] = 1
+                    voted_for[nd] = nd
+                    votes_got[nd] = 1
+                    elec_timer[nd] = 25 + ((nd * 5 + (tick & 7)) % 9)
+                    li := log_len[nd] - 1
+                    lt := log_term[nd * max_log + li]
+                    $p := 0
+                    while p < n_nodes {
+                        if p != nd {
+                            $slot := 0
+                            while slot < q_cap && m_deliver[slot] != -1 { slot += 1 }
+                            if slot < q_cap {
+                                m_type[slot] = 0
+                                m_src[slot] = nd
+                                m_dst[slot] = p
+                                m_term[slot] = term[nd]
+                                m_a[slot] = li
+                                m_b[slot] = lt
+                                m_c[slot] = 0
+                                m_d[slot] = 0
+                                m_e[slot] = 0
+                                m_deliver[slot] = tick + 1
+                            }
+                        }
+                        p += 1
+                    }
+                }
+            }
+
+            // Apply committed entries to replicated KV store
+            while last_applied[nd] < commit_idx[nd] {
+                last_applied[nd] += 1
+                ai := last_applied[nd]
+                cmd := log_cmd[nd * max_log + ai]
+                op := cmd / 640000
+                rem := cmd % 640000
+                key := rem / 10000
+                val := rem % 10000
+                kidx := nd * 64 + key
+                if op == 0 {
+                    kv[kidx] = val
+                } else if op == 1 {
+                    kv[kidx] = (kv[kidx] + val) % 1000000
+                } else {
+                    kv[kidx] = kv[kidx] ^ val
+                }
+                total_committed += 1
+                ck = (ck * 31 + nd * 7 + ai + kv[kidx]) % mod_v
+            }
+            nd += 1
+        }
+        tick += 1
+    }
+
+    println(total_committed)
+    println(ck)
+    << 0
+}
