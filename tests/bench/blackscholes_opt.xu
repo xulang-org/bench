@@ -1,0 +1,95 @@
+@main
+
+#math
+
+// Black-Scholes European Call/Put option pricing (250,000 contracts) using math.sqrt
+// and range-reduced purely algebraic Horner polynomials for exp/ln and Abramowitz-Stegun CNDF.
+
+fn exp_poly(x_in f64) f64 {
+    neg := x_in < 0.0
+    $x := x_in
+    if neg { x = 0.0 - x_in }
+    ln2 := 0.6931471805599453
+    $k := 0
+    while x > 0.35 {
+        x -= ln2
+        k += 1
+    }
+    // Taylor/Horner degree 8 on |x| <= 0.35
+    $p := 1.0 + x * (1.0 + x * (0.5 + x * ((1.0 / 6.0) + x * ((1.0 / 24.0) + x * ((1.0 / 120.0) + x * ((1.0 / 720.0) + x * ((1.0 / 5040.0) + x * (1.0 / 40320.0))))))))
+    $i := 0
+    while i < k {
+        p = p * 2.0
+        i += 1
+    }
+    if neg { << 1.0 / p }
+    << p
+}
+
+fn ln_poly(x_in f64) f64 {
+    ln2 := 0.6931471805599453
+    $x := x_in
+    $k := 0
+    while x > 1.4142135623730951 {
+        x = x * 0.5
+        k += 1
+    }
+    while x < 0.7071067811865475 {
+        x = x * 2.0
+        k -= 1
+    }
+    u := (x - 1.0) / (x + 1.0)
+    u2 := u * u
+    s := 1.0 + u2 * ((1.0 / 3.0) + u2 * ((1.0 / 5.0) + u2 * ((1.0 / 7.0) + u2 * ((1.0 / 9.0) + u2 * ((1.0 / 11.0) + u2 * (1.0 / 13.0))))))
+    << 2.0 * u * s + f64(k) * ln2
+}
+
+fn cndf(x_in f64) f64 {
+    inv_sqrt2pi := 0.3989422804014327
+    ax := math.abs(x_in)
+    k := 1.0 / (1.0 + 0.2316419 * ax)
+    poly := k * (0.319381530 + k * (-0.356563782 + k * (1.781477937 + k * (-1.821255978 + k * 1.330274429))))
+    pdf := inv_sqrt2pi * exp_poly(-0.5 * ax * ax)
+    w := 1.0 - pdf * poly
+    if x_in < 0.0 { << 1.0 - w }
+    << w
+}
+
+fn main() int {
+    n_opts := 250000
+    $call_sum := 0.0
+    $put_sum := 0.0
+    $rng := 987654321
+
+    $i := 0
+    while i < n_opts {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        s := 40.0 + f64(rng % 8000) * 0.01
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        k_strike := 40.0 + f64(rng % 8000) * 0.01
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        t_mat := 0.25 + f64(rng % 400) * 0.005
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        vol := 0.12 + f64(rng % 400) * 0.001
+        rate := 0.05
+
+        vol_sqrt_t := vol * math.sqrt(t_mat)
+        d1 := (ln_poly(s / k_strike) + (rate + 0.5 * vol * vol) * t_mat) / vol_sqrt_t
+        d2 := d1 - vol_sqrt_t
+        disc := exp_poly(0.0 - rate * t_mat)
+
+        n_d1 := cndf(d1)
+        n_d2 := cndf(d2)
+        c_px := s * n_d1 - k_strike * disc * n_d2
+        p_px := k_strike * disc * (1.0 - n_d2) - s * (1.0 - n_d1)
+        call_sum += c_px
+        put_sum += p_px
+        i += 1
+    }
+
+    q_call := math.floor(call_sum * 0.01 + 0.5)
+    q_put := math.floor(put_sum * 0.01 + 0.5)
+    println(int(q_call))
+    println(int(q_put))
+    << 0
+}

@@ -1,0 +1,163 @@
+@main
+
+#math
+
+// Real-time stereo audio DSP pipeline:
+// 4 cascaded Direct-Form-II Transposed Biquad IIR sections + 16-tap symmetric FIR
+// + 2x decimation + peak crossing & RMS energy over 96 frames x 1024 stereo samples.
+
+fn main() int {
+    n_frames := 384
+    frame_len := 1024
+    n_biquads := 4
+
+    // Fixed rational biquad coefficients (2nd-order Butterworth-style lowpass/bandpass sections)
+    $b0 := []f64{}
+    b0.push(0.0674552738890719)
+    b0.push(0.2928932188134525)
+    b0.push(0.1453240415591731)
+    b0.push(0.4208077785354328)
+    $b1 := []f64{}
+    b1.push(0.1349105477781438)
+    b1.push(0.0)
+    b1.push(-0.2906480831183462)
+    b1.push(0.8416155570708656)
+    $b2 := []f64{}
+    b2.push(0.0674552738890719)
+    b2.push(-0.2928932188134525)
+    b2.push(0.1453240415591731)
+    b2.push(0.4208077785354328)
+    $a1 := []f64{}
+    a1.push(-1.1429805025399011)
+    a1.push(-0.585786437626905)
+    a1.push(-0.7834512345678901)
+    a1.push(0.3695273773512415)
+    $a2 := []f64{}
+    a2.push(0.4128015980961886)
+    a2.push(0.1715728752538099)
+    a2.push(0.3210987654321099)
+    a2.push(0.1958157126558319)
+
+    // 16-tap symmetric FIR low-pass coefficients (sum = 1.0)
+    $fir := []f64{}
+    fir.push(0.012)
+    fir.push(0.025)
+    fir.push(0.044)
+    fir.push(0.068)
+    fir.push(0.092)
+    fir.push(0.114)
+    fir.push(0.130)
+    fir.push(0.140)
+    fir.push(0.140)
+    fir.push(0.130)
+    fir.push(0.114)
+    fir.push(0.092)
+    fir.push(0.068)
+    fir.push(0.044)
+    fir.push(0.025)
+    fir.push(0.012)
+
+    // State per channel (L=0, R=1) x 4 biquads x 2 delays
+    $z1 := []f64{}
+    $z2 := []f64{}
+    $i := 0
+    while i < 8 {
+        z1.push(0.0)
+        z2.push(0.0)
+        i += 1
+    }
+
+    // FIR ring buffer per channel (16 taps each)
+    $hist_l := []f64{}
+    $hist_r := []f64{}
+    i = 0
+    while i < 16 {
+        hist_l.push(0.0)
+        hist_r.push(0.0)
+        i += 1
+    }
+    $hpos := 0
+
+    $buf_l := []f64{}
+    $buf_r := []f64{}
+    i = 0
+    while i < frame_len {
+        buf_l.push(0.0)
+        buf_r.push(0.0)
+        i += 1
+    }
+
+    $rng := 987654321
+    $peak_crossings := 0
+    $rms_sum := 0.0
+
+    $fr := 0
+    while fr < n_frames {
+        // Synthesize stereo frame using deterministic triangle/sawtooth + PRNG dither (no sin/cos)
+        $s := 0
+        while s < frame_len {
+            t1 := ((s * 7 + fr * 13) & 63) - 32
+            t2 := ((s * 19 + fr * 5) & 127) - 64
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            noise := f64((rng & 255) - 128) / 2048.0
+            buf_l[s] = f64(t1) / 32.0 + f64(t2) / 128.0 + noise
+            buf_r[s] = f64(t2) / 64.0 - f64(t1) / 48.0 - noise
+            s += 1
+        }
+
+        // Process 4 cascaded DF-II transposed biquads + 16-tap FIR + 2x decimation
+        $sq_sum := 0.0
+        $prev_l := 0.0
+        s = 0
+        while s < frame_len {
+            $xl := buf_l[s]
+            $xr := buf_r[s]
+
+            $st := 0
+            while st < n_biquads {
+                yl := b0[st] * xl + z1[st]
+                z1[st] = b1[st] * xl - a1[st] * yl + z2[st]
+                z2[st] = b2[st] * xl - a2[st] * yl
+                xl = yl
+
+                r_idx := 4 + st
+                yr := b0[st] * xr + z1[r_idx]
+                z1[r_idx] = b1[st] * xr - a1[st] * yr + z2[r_idx]
+                z2[r_idx] = b2[st] * xr - a2[st] * yr
+                xr = yr
+                st += 1
+            }
+
+            hist_l[hpos] = xl
+            hist_r[hpos] = xr
+
+            if (s & 1) == 1 {
+                $fl := 0.0
+                $fr_s := 0.0
+                $k := 0
+                while k < 16 {
+                    idx := (hpos - k) & 15
+                    c := fir[k]
+                    fl += c * hist_l[idx]
+                    fr_s += c * hist_r[idx]
+                    k += 1
+                }
+                if (prev_l <= 0.0005 && fl > 0.0005) || (prev_l >= -0.0005 && fl < -0.0005) {
+                    peak_crossings += 1
+                }
+                prev_l = fl
+                sq_sum += fl * fl + fr_s * fr_s
+            }
+            hpos = (hpos + 1) & 15
+            s += 1
+        }
+
+        rms := math.sqrt(sq_sum / f64(frame_len))
+        rms_sum += rms
+        fr += 1
+    }
+
+    println(peak_crossings)
+    println(int(math.floor(rms_sum * 10000.0 + 0.5)))
+    << 0
+}

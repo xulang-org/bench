@@ -47,7 +47,7 @@ RSS 表头标明实际采样协议。编译器提供 `--timings` 时，报告显
 标准库文件 I/O 负载在临时目录创建或文件写入失败时返回非零状态，避免将错误标记
 误存为成功的性能样本。
 
-更多负载说明见 [套件索引](tests/bench/README.md)。当前已注册 123 项跨语言负载（可通过 `make list` 查看完整清单），除既有基础能力、标准库/密码学及 [Osprey 24 题](tests/bench/osprey/README.md) 外，还覆盖以下扩充专题：
+更多负载说明见 [套件索引](tests/bench/README.md)。当前已注册 153 项跨语言负载（可通过 `make list` 查看完整清单），除既有基础能力、标准库/密码学及 [Osprey 24 题](tests/bench/osprey/README.md) 外，还覆盖以下扩充专题：
 - 标准库正则热路径 2 题：`regexp_log_ops`、`regexp_search_cap`（Go 标准库 `regexp`、C `libpcre2-8`、Rust `regex` crate 全平台对照，macOS 另含原生 Swift `Regex` 对照）；
 - 经典数据结构、流密码与编解码 5 题：`avl_tree`、`chacha20_stream`、`huffman_coding`、`json_tokenizer`、`lzw_codec`（各提供 5 语言端口）；
 - [PLB2 3 题](tests/bench/plb2/README.md)：`plb2_nqueen`、`plb2_sudoku`、`plb2_bedcov`（MIT 来源，5 语言端口）；
@@ -57,7 +57,11 @@ RSS 表头标明实际采样协议。编译器提供 `--timings` 时，报告显
 - [Web 后端、网络协议与序列化 6 题](tests/bench/web_proto/README.md)：`http_router_parse`、`websocket_frame`、`protobuf_varint`、`toml_config_parse`、`template_render`、`hmac_pbkdf2`（5 语言端口）；
 - [数据库与存储检索 6 题](tests/bench/storage/README.md)：`btree_index`、`lsm_compaction`、`bm25_search`、`sql_query_exec`、`consistent_hash`、`wal_log_recovery`（5 语言端口）；
 - [系统编程与工具链 6 题](tests/bench/systems/README.md)：`expr_bytecode_vm`、`myers_diff`、`slab_allocator`、`timing_wheel`、`lz4_block_codec`、`utf8_text_norm`（5 语言端口）；
-- [图形物理、AI/量化、现代密码与并发流水线 8 题](tests/bench/graphics_ai/README.md)：`raytrace_sphere`、`image_sobel_blur`、`physics_collision`、`mlp_inference`、`kmeans_cluster`、`order_book_match`、`x25519_dh`（5 语言端口），以及 `parallel_mapreduce`（Go / Rust）。
+- [图形物理、AI/量化、现代密码与并发流水线 8 题](tests/bench/graphics_ai/README.md)：`raytrace_sphere`、`image_sobel_blur`、`physics_collision`、`mlp_inference`、`kmeans_cluster`、`order_book_match`、`x25519_dh`（5 语言端口），以及 `parallel_mapreduce`（Go / Rust）；
+- [大模型推理、向量检索与音视频编解码 7 题](tests/bench/ai_media/README.md)：`bpe_tokenizer`、`llama_quant_infer`、`hnsw_ann_search`、`qoi_image_codec`、`jpeg_dct_rle`、`audio_biquad_dsp`、`deflate_codec`（5 语言端口）；
+- [图计算、指令集仿真、约束求解与 SAT 7 题](tests/bench/graph_emu_solver/README.md)：`gapbs_pagerank`、`gapbs_sssp_dijkstra`、`gapbs_triangle_count`、`riscv32_emulator`、`awfy_deltablue`、`awfy_havlak`、`cdcl_sat_solver`（5 语言端口）；
+- [生信比对、空间索引、网络路由、纠删码与 UI/文档/棋类 8 题](tests/bench/domains_ext/README.md)：`smith_waterman`、`bwt_fm_index`、`rtree_geospatial`、`ip_radix_lpm`、`reed_solomon_gf256`、`flexbox_layout`、`markdown_render`、`chess_alphabeta`（5 语言端口）；
+- [仿真、后量子密码、Raft 共识与并发引擎 8 题](tests/bench/sim_pqc_conc/README.md)：`des_network_sim`、`lbm_fluid_2d`、`blackscholes_opt`、`mlkem_ntt`、`related_post_gen`、`raft_sim`（5 语言端口），以及 `onebrc_parallel`、`resp_kv_concurrent`（Go / Rust）。
 
 此外，`tests/bench/stdlib/` 提供 14 项确定性标准库效率基准（由 `scripts/bench_stdlib.py` 驱动）：`file_rw`、`filepath_ops`、`io_buffer`、`rand_read`、`strings_io`、`time_rand`，以及覆盖编解码、密码学、同步与正则热路径的 `compress_flate_gzip`、`crypto_aead_kdf`、`csv_xml_parse`、`hash_crc32`、`json_codec`、`regexp_match`、`strconv_float`、`sync_rwmutex_map`。
 [Osprey 24 题](tests/bench/osprey/README.md) 保持上游原始工作量与 MIT 来源，各题提供 Xu / Go / C / Rust / Swift 端口；C 主机横测在缺少 Clang 时使用 GCC。

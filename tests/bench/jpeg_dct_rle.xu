@@ -1,0 +1,389 @@
+@main
+
+// JPEG baseline 8x8 integer 2D-DCT, quantization, ZigZag, RLE, and inverse IDCT.
+// 256x256 grayscale image (1024 blocks) x 6 passes. Exact i64 fixed-point.
+
+fn main() int {
+    mod_v := 1000000007
+    w := 256
+    h := 256
+    blocks_x := 32
+    blocks_y := 32
+    n_blocks := blocks_x * blocks_y
+
+    // Exact JPEG luminance quantization matrix
+    $qmat := []int{}
+    $qmat_s := []int{}
+    // 64 entries pushed cleanly
+    qmat.push(16)
+    qmat.push(11)
+    qmat.push(10)
+    qmat.push(16)
+    qmat.push(24)
+    qmat.push(40)
+    qmat.push(51)
+    qmat.push(61)
+    qmat.push(12)
+    qmat.push(12)
+    qmat.push(14)
+    qmat.push(19)
+    qmat.push(26)
+    qmat.push(58)
+    qmat.push(60)
+    qmat.push(55)
+    qmat.push(14)
+    qmat.push(13)
+    qmat.push(16)
+    qmat.push(24)
+    qmat.push(40)
+    qmat.push(57)
+    qmat.push(69)
+    qmat.push(56)
+    qmat.push(14)
+    qmat.push(17)
+    qmat.push(22)
+    qmat.push(29)
+    qmat.push(51)
+    qmat.push(87)
+    qmat.push(80)
+    qmat.push(62)
+    qmat.push(18)
+    qmat.push(22)
+    qmat.push(37)
+    qmat.push(56)
+    qmat.push(68)
+    qmat.push(109)
+    qmat.push(103)
+    qmat.push(77)
+    qmat.push(24)
+    qmat.push(35)
+    qmat.push(55)
+    qmat.push(64)
+    qmat.push(81)
+    qmat.push(104)
+    qmat.push(113)
+    qmat.push(92)
+    qmat.push(49)
+    qmat.push(64)
+    qmat.push(78)
+    qmat.push(87)
+    qmat.push(103)
+    qmat.push(121)
+    qmat.push(120)
+    qmat.push(101)
+    qmat.push(72)
+    qmat.push(92)
+    qmat.push(95)
+    qmat.push(98)
+    qmat.push(112)
+    qmat.push(100)
+    qmat.push(103)
+    qmat.push(99)
+
+    $zigzag := []int{}
+    zigzag.push(0)
+    zigzag.push(1)
+    zigzag.push(8)
+    zigzag.push(16)
+    zigzag.push(9)
+    zigzag.push(2)
+    zigzag.push(3)
+    zigzag.push(10)
+    zigzag.push(17)
+    zigzag.push(24)
+    zigzag.push(32)
+    zigzag.push(25)
+    zigzag.push(18)
+    zigzag.push(11)
+    zigzag.push(4)
+    zigzag.push(5)
+    zigzag.push(12)
+    zigzag.push(19)
+    zigzag.push(26)
+    zigzag.push(33)
+    zigzag.push(40)
+    zigzag.push(48)
+    zigzag.push(41)
+    zigzag.push(34)
+    zigzag.push(27)
+    zigzag.push(20)
+    zigzag.push(13)
+    zigzag.push(6)
+    zigzag.push(7)
+    zigzag.push(14)
+    zigzag.push(21)
+    zigzag.push(28)
+    zigzag.push(35)
+    zigzag.push(42)
+    zigzag.push(49)
+    zigzag.push(56)
+    zigzag.push(57)
+    zigzag.push(50)
+    zigzag.push(43)
+    zigzag.push(36)
+    zigzag.push(29)
+    zigzag.push(22)
+    zigzag.push(15)
+    zigzag.push(23)
+    zigzag.push(30)
+    zigzag.push(37)
+    zigzag.push(44)
+    zigzag.push(51)
+    zigzag.push(58)
+    zigzag.push(59)
+    zigzag.push(52)
+    zigzag.push(45)
+    zigzag.push(38)
+    zigzag.push(31)
+    zigzag.push(39)
+    zigzag.push(46)
+    zigzag.push(53)
+    zigzag.push(60)
+    zigzag.push(61)
+    zigzag.push(54)
+    zigzag.push(47)
+    zigzag.push(55)
+    zigzag.push(62)
+    zigzag.push(63)
+
+    // Scaled orthonormal 8-point DCT matrix C[u][x] = round(alpha(u)*cos((2x+1)*u*pi/16) * 1024)
+    $dct_c := []int{}
+    dct_c.push(362)
+    dct_c.push(362)
+    dct_c.push(362)
+    dct_c.push(362)
+    dct_c.push(362)
+    dct_c.push(362)
+    dct_c.push(362)
+    dct_c.push(362)
+    dct_c.push(502)
+    dct_c.push(426)
+    dct_c.push(284)
+    dct_c.push(100)
+    dct_c.push(-100)
+    dct_c.push(-284)
+    dct_c.push(-426)
+    dct_c.push(-502)
+    dct_c.push(473)
+    dct_c.push(196)
+    dct_c.push(-196)
+    dct_c.push(-473)
+    dct_c.push(-473)
+    dct_c.push(-196)
+    dct_c.push(196)
+    dct_c.push(473)
+    dct_c.push(426)
+    dct_c.push(-100)
+    dct_c.push(-502)
+    dct_c.push(-284)
+    dct_c.push(284)
+    dct_c.push(502)
+    dct_c.push(100)
+    dct_c.push(-426)
+    dct_c.push(362)
+    dct_c.push(-362)
+    dct_c.push(-362)
+    dct_c.push(362)
+    dct_c.push(362)
+    dct_c.push(-362)
+    dct_c.push(-362)
+    dct_c.push(362)
+    dct_c.push(284)
+    dct_c.push(-502)
+    dct_c.push(100)
+    dct_c.push(426)
+    dct_c.push(-426)
+    dct_c.push(-100)
+    dct_c.push(502)
+    dct_c.push(-284)
+    dct_c.push(196)
+    dct_c.push(-473)
+    dct_c.push(473)
+    dct_c.push(-196)
+    dct_c.push(-196)
+    dct_c.push(473)
+    dct_c.push(-473)
+    dct_c.push(196)
+    dct_c.push(100)
+    dct_c.push(-284)
+    dct_c.push(426)
+    dct_c.push(-502)
+    dct_c.push(502)
+    dct_c.push(-426)
+    dct_c.push(284)
+    dct_c.push(-100)
+
+    $img := []int{}
+    $i := 0
+    while i < w * h {
+        img.push(0)
+        i += 1
+    }
+    $rng := 66778899
+    $y := 0
+    while y < h {
+        $x := 0
+        while x < w {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            v := ((x * 3 + y * 5) >> 2) + (rng & 31)
+            img[y * w + x] = v & 255
+            x += 1
+        }
+        y += 1
+    }
+
+    $tmp := []int{}
+    $coef := []int{}
+    $zz := []int{}
+    $recon := []int{}
+    i = 0
+    while i < 64 {
+        tmp.push(0)
+        coef.push(0)
+        zz.push(0)
+        recon.push(0)
+        i += 1
+    }
+
+    $total_rle_tokens := 0
+    $ck := 0
+    passes := 16
+    $pass := 0
+    while pass < passes {
+        $prev_dc := 0
+        $by := 0
+        while by < blocks_y {
+            $bx := 0
+            while bx < blocks_x {
+                base_y := by * 8
+                base_x := bx * 8
+
+                // Row DCT: tmp = C * (block - 128)
+                $u := 0
+                while u < 8 {
+                    cu_off := u * 8
+                    $col := 0
+                    while col < 8 {
+                        $sum := 0
+                        $r := 0
+                        while r < 8 {
+                            px := img[(base_y + r) * w + base_x + col] - 128 + pass
+                            sum += dct_c[cu_off + r] * px
+                            r += 1
+                        }
+                        tmp[u * 8 + col] = sum / 1024
+                        col += 1
+                    }
+                    u += 1
+                }
+
+                // Col DCT + quantization: coef = (tmp * C^T) / (1024 * q)
+                u = 0
+                while u < 8 {
+                    $v := 0
+                    while v < 8 {
+                        cv_off := v * 8
+                        $sum := 0
+                        $col := 0
+                        while col < 8 {
+                            sum += tmp[u * 8 + col] * dct_c[cv_off + col]
+                            col += 1
+                        }
+                        val := sum / 1024
+                        q := qmat[u * 8 + v]
+                        if val >= 0 {
+                            coef[u * 8 + v] = (val + q / 2) / q
+                        } else {
+                            coef[u * 8 + v] = -((0 - val + q / 2) / q)
+                        }
+                        v += 1
+                    }
+                    u += 1
+                }
+
+                // ZigZag + DC diff + AC RLE
+                i = 0
+                while i < 64 {
+                    zz[i] = coef[zigzag[i]]
+                    i += 1
+                }
+                dc_diff := zz[0] - prev_dc
+                prev_dc = zz[0]
+                $bh := dc_diff & 65535
+                total_rle_tokens += 1
+                $zeros := 0
+                $last_nz := 63
+                while last_nz > 0 && zz[last_nz] == 0 {
+                    last_nz -= 1
+                }
+                i = 1
+                while i <= last_nz {
+                    if zz[i] == 0 {
+                        zeros += 1
+                        if zeros == 16 {
+                            total_rle_tokens += 1
+                            bh = (bh * 33 + 240) % mod_v
+                            zeros = 0
+                        }
+                    } else {
+                        total_rle_tokens += 1
+                        bh = (bh * 33 + (zeros << 8) + (zz[i] & 255)) % mod_v
+                        zeros = 0
+                    }
+                    i += 1
+                }
+                if last_nz < 63 {
+                    total_rle_tokens += 1
+                }
+
+                // Inverse Dequant + 2D IDCT (C^T * deq * C)
+                i = 0
+                while i < 64 {
+                    coef[i] = coef[i] * qmat[i]
+                    i += 1
+                }
+                $r := 0
+                while r < 8 {
+                    $v := 0
+                    while v < 8 {
+                        $sum := 0
+                        u = 0
+                        while u < 8 {
+                            sum += dct_c[u * 8 + r] * coef[u * 8 + v]
+                            u += 1
+                        }
+                        tmp[r * 8 + v] = sum / 1024
+                        v += 1
+                    }
+                    r += 1
+                }
+                r = 0
+                while r < 8 {
+                    $c := 0
+                    while c < 8 {
+                        $sum := 0
+                        $v := 0
+                        while v < 8 {
+                            sum += tmp[r * 8 + v] * dct_c[v * 8 + c]
+                            v += 1
+                        }
+                        $px := (sum / 1024) + 128
+                        if px < 0 { px = 0 } else if px > 255 { px = 255 }
+                        recon[r * 8 + c] = px
+                        c += 1
+                    }
+                    r += 1
+                }
+
+                ck = (ck * 31 + bh + recon[0] + recon[63]) % mod_v
+                bx += 1
+            }
+            by += 1
+        }
+        pass += 1
+    }
+
+    println(total_rle_tokens)
+    println(ck)
+    << 0
+}

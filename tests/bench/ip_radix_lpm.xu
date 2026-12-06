@@ -1,0 +1,127 @@
+@main
+
+// MiBench patricia-inspired IPv4 CIDR Longest-Prefix-Match binary radix trie.
+// 16,384 prefixes (/8../32), 400,000 IPv4 lookups interleaved with 4,000 prefix updates.
+
+fn main() int {
+    mod_v := 1000000007
+    n_prefixes := 16384
+    n_lookups := 400000
+    max_nodes := 262144
+
+    $ch0 := []int{}
+    $ch1 := []int{}
+    $nhop := []int{}
+    $i := 0
+    while i < max_nodes {
+        ch0.push(-1)
+        ch1.push(-1)
+        nhop.push(-1)
+        i += 1
+    }
+    $n_nodes := 1 // root = 0
+
+    // Insert 16,384 deterministic IPv4 CIDR prefixes (/8../32)
+    $rng := 77553311
+    $pi := 0
+    while pi < n_prefixes {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        hi := rng & 65535
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        lo := rng & 65535
+        ip := (hi << 16) | lo
+        plen := 8 + ((rng >> 16) % 25) // 8..32
+        hop := 1 + (pi & 1023)
+
+        $cur := 0
+        $b := 31
+        $limit := 32 - plen
+        while b >= limit {
+            bit := (ip >> b) & 1
+            if bit == 0 {
+                if ch0[cur] == -1 {
+                    ch0[cur] = n_nodes
+                    n_nodes += 1
+                }
+                cur = ch0[cur]
+            } else {
+                if ch1[cur] == -1 {
+                    ch1[cur] = n_nodes
+                    n_nodes += 1
+                }
+                cur = ch1[cur]
+            }
+            b -= 1
+        }
+        nhop[cur] = hop
+        pi += 1
+    }
+
+    // Also add default /0 route? No, keep -1 miss possible to test partial LPM matches!
+    $matched := 0
+    $ck := 0
+    $li := 0
+    while li < n_lookups {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        hi := rng & 65535
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        lo := rng & 65535
+        ip := (hi << 16) | lo
+
+        // Every 100 lookups, update a prefix (4,000 updates total)
+        if (li % 100) == 0 {
+            plen := 12 + ((rng >> 16) % 17)
+            hop := 1025 + ((li / 100) & 511)
+            $cur := 0
+            $b := 31
+            $limit := 32 - plen
+            while b >= limit {
+                bit := (ip >> b) & 1
+                if bit == 0 {
+                    if ch0[cur] == -1 {
+                        ch0[cur] = n_nodes
+                        n_nodes += 1
+                    }
+                    cur = ch0[cur]
+                } else {
+                    if ch1[cur] == -1 {
+                        ch1[cur] = n_nodes
+                        n_nodes += 1
+                    }
+                    cur = ch1[cur]
+                }
+                b -= 1
+            }
+            nhop[cur] = hop
+        }
+
+        // Longest-Prefix-Match lookup
+        $cur := 0
+        $best_hop := -1
+        $b := 31
+        while b >= 0 && cur != -1 {
+            if nhop[cur] != -1 {
+                best_hop = nhop[cur]
+            }
+            bit := (ip >> b) & 1
+            if bit == 0 {
+                cur = ch0[cur]
+            } else {
+                cur = ch1[cur]
+            }
+            b -= 1
+        }
+        if cur != -1 && nhop[cur] != -1 {
+            best_hop = nhop[cur]
+        }
+        if best_hop != -1 {
+            matched += 1
+            ck = (ck * 31 + best_hop) % mod_v
+        }
+        li += 1
+    }
+
+    println(matched)
+    println(ck)
+    << 0
+}

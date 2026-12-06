@@ -1,0 +1,589 @@
+@main
+
+// Go Sweet tile38-inspired 2D R-Tree spatial index (min=4, max=16, quadratic split).
+// 10,000 micro-degree boxes, 6,000 INTERSECTS window queries + 3,000 Top-4 nearest-box queries.
+
+struct RTree {
+    pub is_leaf []int
+    pub count []int
+    pub parent []int
+    pub x1 []int
+    pub y1 []int
+    pub x2 []int
+    pub y2 []int
+    pub children []int // max_nodes * 16
+    pub n_nodes int
+    pub root int
+}
+
+fn new_rtree(max_nodes int) RTree {
+    $is_leaf := []int{}
+    $count := []int{}
+    $parent := []int{}
+    $x1 := []int{}
+    $y1 := []int{}
+    $x2 := []int{}
+    $y2 := []int{}
+    $i := 0
+    while i < max_nodes {
+        is_leaf.push(0)
+        count.push(0)
+        parent.push(-1)
+        x1.push(0)
+        y1.push(0)
+        x2.push(0)
+        y2.push(0)
+        i += 1
+    }
+    $children := []int{}
+    i = 0
+    while i < max_nodes * 16 {
+        children.push(-1)
+        i += 1
+    }
+    // Root node 0 starts as empty leaf
+    is_leaf[0] = 1
+    << RTree{
+        is_leaf: is_leaf, count: count, parent: parent,
+        x1: x1, y1: y1, x2: x2, y2: y2,
+        children: children, n_nodes: 1, root: 0
+    }
+}
+
+fn rect_area(ax1 int, ay1 int, ax2 int, ay2 int) int {
+    << (ax2 - ax1) * (ay2 - ay1)
+}
+
+fn recompute_bbox(rt $&RTree, node int, bx1 &[]int, by1 &[]int, bx2 &[]int, by2 &[]int) {
+    cnt := rt.count[node]
+    if cnt == 0 { << }
+    off := node * 16
+    is_lf := rt.is_leaf[node]
+    $mx1 := 2000000000
+    $my1 := 2000000000
+    $mx2 := -2000000000
+    $my2 := -2000000000
+    $i := 0
+    while i < cnt {
+        cid := rt.children[off + i]
+        $cx1 := 0
+        $cy1 := 0
+        $cx2 := 0
+        $cy2 := 0
+        if is_lf == 1 {
+            cx1 = bx1[cid]
+            cy1 = by1[cid]
+            cx2 = bx2[cid]
+            cy2 = by2[cid]
+        } else {
+            cx1 = rt.x1[cid]
+            cy1 = rt.y1[cid]
+            cx2 = rt.x2[cid]
+            cy2 = rt.y2[cid]
+        }
+        if cx1 < mx1 { mx1 = cx1 }
+        if cy1 < my1 { my1 = cy1 }
+        if cx2 > mx2 { mx2 = cx2 }
+        if cy2 > my2 { my2 = cy2 }
+        i += 1
+    }
+    rt.x1[node] = mx1
+    rt.y1[node] = my1
+    rt.x2[node] = mx2
+    rt.y2[node] = my2
+}
+
+fn split_node(rt $&RTree, node int, extra_child int, bx1 &[]int, by1 &[]int, bx2 &[]int, by2 &[]int, tmp_c $&[]int, tmp_x1 $&[]int, tmp_y1 $&[]int, tmp_x2 $&[]int, tmp_y2 $&[]int, used $&[]int) int {
+    is_lf := rt.is_leaf[node]
+    off := node * 16
+    $i := 0
+    while i < 16 {
+        cid := rt.children[off + i]
+        tmp_c[i] = cid
+        if is_lf == 1 {
+            tmp_x1[i] = bx1[cid]
+            tmp_y1[i] = by1[cid]
+            tmp_x2[i] = bx2[cid]
+            tmp_y2[i] = by2[cid]
+        } else {
+            tmp_x1[i] = rt.x1[cid]
+            tmp_y1[i] = rt.y1[cid]
+            tmp_x2[i] = rt.x2[cid]
+            tmp_y2[i] = rt.y2[cid]
+        }
+        used[i] = 0
+        i += 1
+    }
+    tmp_c[16] = extra_child
+    if is_lf == 1 {
+        tmp_x1[16] = bx1[extra_child]
+        tmp_y1[16] = by1[extra_child]
+        tmp_x2[16] = bx2[extra_child]
+        tmp_y2[16] = by2[extra_child]
+    } else {
+        tmp_x1[16] = rt.x1[extra_child]
+        tmp_y1[16] = rt.y1[extra_child]
+        tmp_x2[16] = rt.x2[extra_child]
+        tmp_y2[16] = rt.y2[extra_child]
+    }
+    used[16] = 0
+
+    // Pick seeds (quadratic worst waste)
+    $s1 := 0
+    $s2 := 1
+    $worst_waste := -1000000000000
+    i = 0
+    while i < 17 {
+        ai := rect_area(tmp_x1[i], tmp_y1[i], tmp_x2[i], tmp_y2[i])
+        $j := i + 1
+        while j < 17 {
+            $ux1 := tmp_x1[i]
+            $vx1 := tmp_x1[j]
+            if vx1 < ux1 { ux1 = vx1 }
+            $uy1 := tmp_y1[i]
+            $vy1 := tmp_y1[j]
+            if vy1 < uy1 { uy1 = vy1 }
+            $ux2 := tmp_x2[i]
+            $vx2 := tmp_x2[j]
+            if vx2 > ux2 { ux2 = vx2 }
+            $uy2 := tmp_y2[i]
+            $vy2 := tmp_y2[j]
+            if vy2 > uy2 { uy2 = vy2 }
+            aj := rect_area(tmp_x1[j], tmp_y1[j], tmp_x2[j], tmp_y2[j])
+            waste := rect_area(ux1, uy1, ux2, uy2) - ai - aj
+            if waste > worst_waste {
+                worst_waste = waste
+                s1 = i
+                s2 = j
+            }
+            j += 1
+        }
+        i += 1
+    }
+
+    // Create new sibling node
+    new_node := rt.n_nodes
+    rt.n_nodes += 1
+    rt.is_leaf[new_node] = is_lf
+    rt.parent[new_node] = rt.parent[node]
+
+    used[s1] = 1
+    used[s2] = 1
+    rt.children[off] = tmp_c[s1]
+    rt.count[node] = 1
+    $g1x1 := tmp_x1[s1]
+    $g1y1 := tmp_y1[s1]
+    $g1x2 := tmp_x2[s1]
+    $g1y2 := tmp_y2[s1]
+
+    noff := new_node * 16
+    rt.children[noff] = tmp_c[s2]
+    rt.count[new_node] = 1
+    $g2x1 := tmp_x1[s2]
+    $g2y1 := tmp_y1[s2]
+    $g2x2 := tmp_x2[s2]
+    $g2y2 := tmp_y2[s2]
+    if is_lf == 0 {
+        rt.parent[tmp_c[s1]] = node
+        rt.parent[tmp_c[s2]] = new_node
+    }
+
+    $rem := 15
+    while rem > 0 {
+        c1 := rt.count[node]
+        c2 := rt.count[new_node]
+        if c1 + rem == 4 {
+            i = 0
+            while i < 17 {
+                if used[i] == 0 {
+                    rt.children[off + rt.count[node]] = tmp_c[i]
+                    if is_lf == 0 { rt.parent[tmp_c[i]] = node }
+                    rt.count[node] += 1
+                    used[i] = 1
+                }
+                i += 1
+            }
+            <-
+        }
+        if c2 + rem == 4 {
+            i = 0
+            while i < 17 {
+                if used[i] == 0 {
+                    rt.children[noff + rt.count[new_node]] = tmp_c[i]
+                    if is_lf == 0 { rt.parent[tmp_c[i]] = new_node }
+                    rt.count[new_node] += 1
+                    used[i] = 1
+                }
+                i += 1
+            }
+            <-
+        }
+
+        a1 := rect_area(g1x1, g1y1, g1x2, g1y2)
+        a2 := rect_area(g2x1, g2y1, g2x2, g2y2)
+        $best_i := -1
+        $best_diff := -1
+        $best_grp := 1
+        i = 0
+        while i < 17 {
+            if used[i] == 0 {
+                $nx1 := g1x1
+                if tmp_x1[i] < nx1 { nx1 = tmp_x1[i] }
+                $ny1 := g1y1
+                if tmp_y1[i] < ny1 { ny1 = tmp_y1[i] }
+                $nx2 := g1x2
+                if tmp_x2[i] > nx2 { nx2 = tmp_x2[i] }
+                $ny2 := g1y2
+                if tmp_y2[i] > ny2 { ny2 = tmp_y2[i] }
+                d1 := rect_area(nx1, ny1, nx2, ny2) - a1
+
+                $mx1 := g2x1
+                if tmp_x1[i] < mx1 { mx1 = tmp_x1[i] }
+                $my1 := g2y1
+                if tmp_y1[i] < my1 { my1 = tmp_y1[i] }
+                $mx2 := g2x2
+                if tmp_x2[i] > mx2 { mx2 = tmp_x2[i] }
+                $my2 := g2y2
+                if tmp_y2[i] > my2 { my2 = tmp_y2[i] }
+                d2 := rect_area(mx1, my1, mx2, my2) - a2
+
+                $diff := d1 - d2
+                if diff < 0 { diff = 0 - diff }
+                if diff > best_diff {
+                    best_diff = diff
+                    best_i = i
+                    if d1 < d2 || (d1 == d2 && (a1 < a2 || (a1 == a2 && c1 <= c2))) {
+                        best_grp = 1
+                    } else {
+                        best_grp = 2
+                    }
+                }
+            }
+            i += 1
+        }
+        used[best_i] = 1
+        rem -= 1
+        if best_grp == 1 {
+            rt.children[off + rt.count[node]] = tmp_c[best_i]
+            if is_lf == 0 { rt.parent[tmp_c[best_i]] = node }
+            rt.count[node] += 1
+            if tmp_x1[best_i] < g1x1 { g1x1 = tmp_x1[best_i] }
+            if tmp_y1[best_i] < g1y1 { g1y1 = tmp_y1[best_i] }
+            if tmp_x2[best_i] > g1x2 { g1x2 = tmp_x2[best_i] }
+            if tmp_y2[best_i] > g1y2 { g1y2 = tmp_y2[best_i] }
+        } else {
+            rt.children[noff + rt.count[new_node]] = tmp_c[best_i]
+            if is_lf == 0 { rt.parent[tmp_c[best_i]] = new_node }
+            rt.count[new_node] += 1
+            if tmp_x1[best_i] < g2x1 { g2x1 = tmp_x1[best_i] }
+            if tmp_y1[best_i] < g2y1 { g2y1 = tmp_y1[best_i] }
+            if tmp_x2[best_i] > g2x2 { g2x2 = tmp_x2[best_i] }
+            if tmp_y2[best_i] > g2y2 { g2y2 = tmp_y2[best_i] }
+        }
+    }
+
+    recompute_bbox(rt, node, bx1, by1, bx2, by2)
+    recompute_bbox(rt, new_node, bx1, by1, bx2, by2)
+    << new_node
+}
+
+fn box_dist_sq(px int, py int, ax1 int, ay1 int, ax2 int, ay2 int) int {
+    $dx := 0
+    if px < ax1 { dx = ax1 - px } else if px > ax2 { dx = px - ax2 }
+    $dy := 0
+    if py < ay1 { dy = ay1 - py } else if py > ay2 { dy = py - ay2 }
+    << dx * dx + dy * dy
+}
+
+fn main() int {
+    mod_v := 1000000007
+    n_boxes := 10000
+    max_nodes := 4096
+
+    $bx1 := []int{}
+    $by1 := []int{}
+    $bx2 := []int{}
+    $by2 := []int{}
+
+    $rng := 33445566
+    $i := 0
+    while i < n_boxes {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        x := rng % 100000
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        y := rng % 100000
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        w := 10 + (rng % 400)
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        h := 10 + (rng % 400)
+        bx1.push(x)
+        by1.push(y)
+        bx2.push(x + w)
+        by2.push(y + h)
+        i += 1
+    }
+
+    $rt := new_rtree(max_nodes)
+    $tmp_c := []int{}
+    $tmp_x1 := []int{}
+    $tmp_y1 := []int{}
+    $tmp_x2 := []int{}
+    $tmp_y2 := []int{}
+    $used := []int{}
+    i = 0
+    while i < 17 {
+        tmp_c.push(0)
+        tmp_x1.push(0)
+        tmp_y1.push(0)
+        tmp_x2.push(0)
+        tmp_y2.push(0)
+        used.push(0)
+        i += 1
+    }
+
+    // Insert all 10,000 boxes
+    $bi := 0
+    while bi < n_boxes {
+        rx1 := bx1[bi]
+        ry1 := by1[bi]
+        rx2 := bx2[bi]
+        ry2 := by2[bi]
+        $cur := rt.root
+        while rt.is_leaf[cur] == 0 {
+            cnt := rt.count[cur]
+            off := cur * 16
+            $best_c := rt.children[off]
+            $best_enl := 9000000000000000
+            $best_area := 9000000000000000
+            $k := 0
+            while k < cnt {
+                ch := rt.children[off + k]
+                ca := rect_area(rt.x1[ch], rt.y1[ch], rt.x2[ch], rt.y2[ch])
+                $ux1 := rt.x1[ch]
+                if rx1 < ux1 { ux1 = rx1 }
+                $uy1 := rt.y1[ch]
+                if ry1 < uy1 { uy1 = ry1 }
+                $ux2 := rt.x2[ch]
+                if rx2 > ux2 { ux2 = rx2 }
+                $uy2 := rt.y2[ch]
+                if ry2 > uy2 { uy2 = ry2 }
+                enl := rect_area(ux1, uy1, ux2, uy2) - ca
+                if enl < best_enl || (enl == best_enl && ca < best_area) {
+                    best_enl = enl
+                    best_area = ca
+                    best_c = ch
+                }
+                k += 1
+            }
+            cur = best_c
+        }
+
+        // Insert into leaf `cur`, splitting upwards if needed
+        $ins_node := cur
+        $ins_item := bi
+        $split_sib := -1
+        while true {
+            cnt := rt.count[ins_node]
+            if cnt < 16 {
+                rt.children[ins_node * 16 + cnt] = ins_item
+                if rt.is_leaf[ins_node] == 0 { rt.parent[ins_item] = ins_node }
+                rt.count[ins_node] = cnt + 1
+                recompute_bbox($&rt, ins_node, &bx1, &by1, &bx2, &by2)
+                split_sib = -1
+                <-
+            } else {
+                sib := split_node($&rt, ins_node, ins_item, &bx1, &by1, &bx2, &by2, $&tmp_c, $&tmp_x1, $&tmp_y1, $&tmp_x2, $&tmp_y2, $&used)
+                par := rt.parent[ins_node]
+                if par == -1 {
+                    // Create new root
+                    new_root := rt.n_nodes
+                    rt.n_nodes += 1
+                    rt.is_leaf[new_root] = 0
+                    rt.count[new_root] = 2
+                    rt.parent[new_root] = -1
+                    rt.children[new_root * 16] = ins_node
+                    rt.children[new_root * 16 + 1] = sib
+                    rt.parent[ins_node] = new_root
+                    rt.parent[sib] = new_root
+                    recompute_bbox($&rt, new_root, &bx1, &by1, &bx2, &by2)
+                    rt.root = new_root
+                    split_sib = -1
+                    <-
+                } else {
+                    // Propagate split up; first adjust parent bbox for ins_node, then insert sib
+                    recompute_bbox($&rt, par, &bx1, &by1, &bx2, &by2)
+                    ins_node = par
+                    ins_item = sib
+                }
+            }
+        }
+        // Adjust remaining ancestor bboxes
+        $anc := rt.parent[cur]
+        while anc != -1 {
+            recompute_bbox($&rt, anc, &bx1, &by1, &bx2, &by2)
+            anc = rt.parent[anc]
+        }
+        bi += 1
+    }
+
+    // 6,000 INTERSECTS window queries
+    $stk := []int{}
+    i = 0
+    while i < 2048 { stk.push(0)
+    i += 1 }
+    $total_hits := 0
+    $ck := 0
+
+    $qi := 0
+    while qi < 6000 {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        qx1 := rng % 99000
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        qy1 := rng % 99000
+        qx2 := qx1 + 1200 + ((rng >> 8) % 800)
+        qy2 := qy1 + 1200 + ((rng >> 12) % 800)
+
+        $sp := 1
+        stk[0] = rt.root
+        $hits := 0
+        $h := 0
+        while sp > 0 {
+            sp -= 1
+            nd := stk[sp]
+            cnt := rt.count[nd]
+            off := nd * 16
+            if rt.is_leaf[nd] == 1 {
+                $k := 0
+                while k < cnt {
+                    cid := rt.children[off + k]
+                    if bx1[cid] <= qx2 && bx2[cid] >= qx1 && by1[cid] <= qy2 && by2[cid] >= qy1 {
+                        hits += 1
+                        h = (h + cid + 1) % mod_v
+                    }
+                    k += 1
+                }
+            } else {
+                $k := 0
+                while k < cnt {
+                    ch := rt.children[off + k]
+                    if rt.x1[ch] <= qx2 && rt.x2[ch] >= qx1 && rt.y1[ch] <= qy2 && rt.y2[ch] >= qy1 {
+                        stk[sp] = ch
+                        sp += 1
+                    }
+                    k += 1
+                }
+            }
+        }
+        total_hits += hits
+        ck = (ck * 31 + hits * 13 + h) % mod_v
+        qi += 1
+    }
+
+    // 3,000 Top-4 nearest-box queries (min-heap best-first kNN)
+    $pq_d := []int{}
+    $pq_id := []int{}
+    $pq_leaf := []int{}
+    i = 0
+    while i < 4096 { pq_d.push(0)
+    pq_id.push(0)
+    pq_leaf.push(0)
+    i += 1 }
+
+    qi = 0
+    while qi < 3000 {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        px := rng % 100000
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        py := rng % 100000
+
+        $hsz := 1
+        pq_d[0] = box_dist_sq(px, py, rt.x1[rt.root], rt.y1[rt.root], rt.x2[rt.root], rt.y2[rt.root])
+        pq_id[0] = rt.root
+        pq_leaf[0] = 0
+        $found_k := 0
+
+        while hsz > 0 && found_k < 4 {
+            cd := pq_d[0]
+            cid := pq_id[0]
+            citem := pq_leaf[0]
+            hsz -= 1
+            if hsz > 0 {
+                pq_d[0] = pq_d[hsz]
+                pq_id[0] = pq_id[hsz]
+                pq_leaf[0] = pq_leaf[hsz]
+                $p := 0
+                while true {
+                    lch := p * 2 + 1
+                    if lch >= hsz { <- }
+                    $sm := lch
+                    rch := lch + 1
+                    if rch < hsz {
+                        if pq_d[rch] < pq_d[lch] || (pq_d[rch] == pq_d[lch] && (pq_leaf[rch] > pq_leaf[lch] || (pq_leaf[rch] == pq_leaf[lch] && pq_id[rch] < pq_id[lch]))) {
+                            sm = rch
+                        }
+                    }
+                    if pq_d[p] < pq_d[sm] || (pq_d[p] == pq_d[sm] && (pq_leaf[p] > pq_leaf[sm] || (pq_leaf[p] == pq_leaf[sm] && pq_id[p] <= pq_id[sm]))) {
+                        <-
+                    }
+                    td := pq_d[p]
+                    ti := pq_id[p]
+                    tl := pq_leaf[p]
+                    pq_d[p] = pq_d[sm]
+                    pq_id[p] = pq_id[sm]
+                    pq_leaf[p] = pq_leaf[sm]
+                    pq_d[sm] = td
+                    pq_id[sm] = ti
+                    pq_leaf[sm] = tl
+                    p = sm
+                }
+            }
+
+            if citem == 1 {
+                found_k += 1
+                total_hits += 1
+                ck = (ck * 31 + cid + (cd & 65535)) % mod_v
+            } else {
+                cnt := rt.count[cid]
+                off := cid * 16
+                is_lf := rt.is_leaf[cid]
+                $k := 0
+                while k < cnt {
+                    ch := rt.children[off + k]
+                    $nd := 0
+                    if is_lf == 1 {
+                        nd = box_dist_sq(px, py, bx1[ch], by1[ch], bx2[ch], by2[ch])
+                    } else {
+                        nd = box_dist_sq(px, py, rt.x1[ch], rt.y1[ch], rt.x2[ch], rt.y2[ch])
+                    }
+                    $cp := hsz
+                    pq_d[cp] = nd
+                    pq_id[cp] = ch
+                    pq_leaf[cp] = is_lf
+                    hsz += 1
+                    while cp > 0 {
+                        par := (cp - 1) / 2
+                        if pq_d[par] < pq_d[cp] || (pq_d[par] == pq_d[cp] && (pq_leaf[par] > pq_leaf[cp] || (pq_leaf[par] == pq_leaf[cp] && pq_id[par] <= pq_id[cp]))) {
+                            <-
+                        }
+                        td := pq_d[par]
+                        ti := pq_id[par]
+                        tl := pq_leaf[par]
+                        pq_d[par] = pq_d[cp]
+                        pq_id[par] = pq_id[cp]
+                        pq_leaf[par] = pq_leaf[cp]
+                        pq_d[cp] = td
+                        pq_id[cp] = ti
+                        pq_leaf[cp] = tl
+                        cp = par
+                    }
+                    k += 1
+                }
+            }
+        }
+        qi += 1
+    }
+
+    println(total_hits)
+    println(ck)
+    << 0
+}
