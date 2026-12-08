@@ -39,7 +39,7 @@ fn main() int {
     }
 
     text := build_text(36)
-    repl_ver := "v$$1:$$2"
+    repl_ver := "v$1:$2"
     repl_kv := "KEY=0"
 
     $count := 0
