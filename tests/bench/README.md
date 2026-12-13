@@ -11,10 +11,10 @@
 | 负载 | 度量面 | Xu | 对照 |
 |---|---|---|---|
 | `startup` | 进程启动 + 空 `main` | `startup.xu` | Go / C / Rust / Swift |
-| `loop_sum` | 整数循环 | `loop_sum.xu` | Go / C / Rust / Swift |
-| `fib` | 递归调用 | `fib.xu` | 同上 |
+| `loop_sum` | 整数循环（运行时参数上界防折叠） | `loop_sum.xu` | Go / C / Rust / Swift / Zig |
+| `fib` | 递归调用 `fib(34)`（双基线分支+运行时上界防折叠） | `fib.xu` | 同上 + Zig |
 | `nested_loop` | 嵌套循环 | `nested_loop.xu` | 同上 |
-| `method_sum` | 结构体方法 | `method_sum.xu` | 同上 |
+| `method_sum` | 结构体方法（运行时参数上界防折叠） | `method_sum.xu` | 同上 |
 | `f64_sum` | f64 算术 | `f64_sum.xu` | 同上 |
 | `matmul` | 嵌套循环 + 数组下标（i64 朴素乘） | `matmul.xu` | 同上 |
 | `string_build` | 字符串增长 + 字节扫描 | `string_build.xu` | 同上 |
@@ -25,8 +25,8 @@
 | `sort_lcg` | LCG + stdlib 排序 | `sort.ints` | 各语言 stdlib sort |
 | `algorithm_search` | 标准包二分查找热路径 | `sort.search_ints` | C `lower_bound` 同算法 |
 | `sha256_chain` | 链式 SHA-256 | `crypto/sha256` | Go `crypto/sha256`；C/Rust 同算法直译；Swift CryptoKit |
-| `chan_ping` | 缓冲 channel | `chan` + `xu` worker | Go goroutine+chan；Rust `sync_channel`+线程（模型不同，仅作参照） |
-| `http_concurrent` | HTTP 高并发端到端吞吐（16 并发 × 200 请求，自环回） | `net/http` server + 裸 TCP client | Go `net/http`+goroutine；Rust `std::net`+OS 线程（无 crate，server 手写最小子集） |
+| `chan_ping` | 缓冲 channel（Xu 协作式微协程 vs Go goroutine / Rust OS 线程） | `chan` + `xu` worker | Go goroutine+chan（同模型）；Rust `sync_channel`+`std::thread`（OS 线程跨模型参照） |
+| `http_concurrent` | HTTP 高并发端到端吞吐（16 并发 × 200 请求，自环回） | `net/http` server + 裸 TCP client | Go `net/http`+goroutine（同模型）；Rust `std::net`+OS 线程（跨模型参照） |
 | `math_bits` | 位计数/旋转/翻转热路径 | `math/bits` | arm64/x64 直接调用对齐 Clang 指令选择 |
 | `map_ops` | 20 万次 map 插入 + 查找 | 语言 `map` | Go map / C 开地址表 / Rust HashMap / Swift Dictionary |
 | `iface_sum` | 800 万次接口方法 | `struct@` 动态派发 | Go interface / C 函数指针表 / Rust `dyn Trait` / Swift protocol |
@@ -44,8 +44,8 @@
 | `plb2_nqueen` | [PLB2](plb2/README.md) 15 皇后位运算迭代回溯 | `plb2_nqueen.xu` | Go / C / Rust / Swift |
 | `plb2_sudoku` | [PLB2](plb2/README.md) `kudoku` 精确覆盖数独求解（10 题 × 20 轮） | `plb2_sudoku.xu` | Go / C / Rust / Swift |
 | `plb2_bedcov` | [PLB2](plb2/README.md) 隐式区间树重叠统计（20 万 × 20 万） | `plb2_bedcov.xu` | Go / C / Rust / Swift |
-| `thread_ring` | 503 节点并发令牌环（10 万次传递） | `thread_ring.xu` | Go / Rust |
-| `skynet` | 10 叉树协程扇出汇总（2 轮 × 1111 任务） | `skynet.xu` | Go |
+| `thread_ring` | 503 节点并发令牌环（10 万次传递；M:N 协程 vs OS 线程） | `thread_ring.xu` | Go goroutine（同模型）/ C pthreads & Rust `std::thread`（OS 线程参照） |
+| `skynet` | 10 叉树协程扇出汇总（2 轮 × 1111 任务；M:N 协程 vs 线程池） | `skynet.xu` | Go goroutine（同模型）/ Rust 工作窃取线程池（跨模型参照） |
 | `scimark_montecarlo` | [SciMark2](scimark2/README.md) 蒙特卡洛圆周率采样（500 万次） | `scimark_montecarlo.xu` | Go / C / Rust / Swift |
 | `scimark_sor` | [SciMark2](scimark2/README.md) 100×100 二维超松弛（500 轮） | `scimark_sor.xu` | Go / C / Rust / Swift |
 | `scimark_lu` | [SciMark2](scimark2/README.md) 100×100 部分主元 LU 分解（30 轮） | `scimark_lu.xu` | Go / C / Rust / Swift |
@@ -115,10 +115,18 @@
 | `mlkem_ntt` | NIST ML-KEM Z_3329[X]/(X^256+1) NTT/INTT 与 k=3 矩阵乘（800 轮） | `mlkem_ntt.xu` | Go / C / Rust / Swift |
 | `related_post_gen` | Zipf 标签倒排索引与 Top-5 相关文章共现推荐（4000 篇 × 96 标签） | `related_post_gen.xu` | Go / C / Rust / Swift |
 | `raft_sim` | 5 节点 Raft 分布式共识选举、日志复制与分区仿真（24,000 ticks） | `raft_sim.xu` | Go / C / Rust / Swift |
-| `onebrc_parallel` | 1BRC 启发 8-worker 并发气象 CSV 行生成、解析与聚合（314 万行） | `onebrc_parallel.xu` | Go / Rust |
-| `resp_kv_concurrent` | 8-worker 并发 Redis RESP2 协议解析、KV 执行与响应编码（131 万次） | `resp_kv_concurrent.xu` | Go / Rust |
+| `onebrc_parallel` | 1BRC 启发 8-worker 并发气象 CSV 行生成、解析与聚合（314 万行） | `onebrc_parallel.xu` | Go / C / Rust |
+| `resp_kv_concurrent` | 8-worker 并发 Redis RESP2 协议解析、KV 执行与响应编码（131 万次） | `resp_kv_concurrent.xu` | Go / C / Rust |
+| `polybench_cholesky` | [Batch L](modern_sys/README.md) PolyBench 160 阶 SPD 矩阵 Cholesky 分解与求解（30 轮） | `polybench_cholesky.xu` | Go / C / Rust / Swift / Zig |
+| `polybench_fdtd_2d` | [Batch L](modern_sys/README.md) PolyBench 128×128 二维 Maxwell FDTD 电磁波差分（180 步） | `polybench_fdtd_2d.xu` | Go / C / Rust / Swift / Zig |
+| `blake3_merkle` | [Batch L](modern_sys/README.md) BLAKE3 1 KiB 分块压缩与二叉 Merkle 树哈希（60 轮 × 32 KiB） | `blake3_merkle.xu` | Go / C / Rust / Swift / Zig |
+| `rans_entropy_codec` | [Batch L](modern_sys/README.md) 32 位查表式 rANS 熵编码与无损解码（20 轮 × 64K 符号） | `rans_entropy_codec.xu` | Go / C / Rust / Swift / Zig |
+| `wasm_stack_vm` | [Batch L](modern_sys/README.md) WebAssembly 结构化栈字节码虚拟机（约 548 万步） | `wasm_stack_vm.xu` | Go / C / Rust / Swift / Zig |
+| `roaring_bitmap_ops` | [Batch L](modern_sys/README.md) Roaring 混合 Array/Bitmap 位图集合代数与 `rank(x)`（600 次） | `roaring_bitmap_ops.xu` | Go / C / Rust / Swift / Zig |
+| `dinic_maxflow` | [Batch L](modern_sys/README.md) Dinic 阻塞流最大流求解器（64 图 × 512 点） | `dinic_maxflow.xu` | Go / C / Rust / Swift / Zig |
+| `bvh_ray_mesh` | [Batch L](modern_sys/README.md) 3D BVH 包围盒树构建与 Möller-Trumbore 光线求交（1536 面 / 4 万射线） | `bvh_ray_mesh.xu` | Go / C / Rust / Swift / Zig |
 
-规则：同算法直译，`int` = i64，计数用 `while`，stdout checksum 必须逐字节一致。不是各语言最快写法（Go 不用 `for range` 特化、C 不做手写 SIMD）。跨语言测量方法见[根 README](../../README.md#测量口径)：整程序 wall、best+median、峰值 RSS + CPU(user+sys)、可选 `--discard-first`。结果仅覆盖这些负载与所测环境。
+规则：同算法直译，`int` = i64，计数用 `while`，stdout checksum 必须逐字节一致。不是各语言最快写法（Go 不用 `for range` 特化、C 不做手写 SIMD）。跨语言 AES 9 题统一采用纯软件字节查表内核，`#crypto/aes` 硬件加速基准单独置于 `tests/bench/stdlib/crypto_aes_hw.xu`；`fib`、`loop_sum`、`method_sum` 通过运行时参数上界防止折叠重写；并发负载显式标注协作式微协程与 OS 线程模型差异。跨语言测量方法见[根 README](../../README.md#测量口径与公平性分组)：整程序 wall、best+median、峰值 RSS + CPU(user+sys)、可选 `--discard-first`。结果仅覆盖这些负载与所测环境。
 
 - Xu 运行时对拍：`scripts/bench_runtime.sh` / `make runtime`（同一 hosted 产品编译器分别以 `--no-opt` 与默认优化编译，核对输出；耗时取 best-of，默认 5 次，可用 `--iters=N` 调整）。
 - 优化模式：`scripts/bench_opt_full.sh` / `make opt-full` 对比默认优化和 `--no-opt` 的运行、资源与编译时间。用 `--digest` 查看上次结果。门禁 `make opt-levels ARGS="--check"` 检查 stdout、超时和墙钟与 CPU 时间。

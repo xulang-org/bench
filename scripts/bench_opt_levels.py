@@ -56,6 +56,7 @@ from bench_crosslang import (  # noqa: E402
     ver_line,
     xu_src,
 )
+import bench_rusage  # noqa: E402
 from bench_rusage import peak_rss_method, run_one, sparkline, write_curve_csv, write_rss_svg  # noqa: E402
 from bench_network import wait_for_loopback_capacity
 
@@ -350,10 +351,14 @@ def timed_compile(
         rss.append(s.max_rss_mib)
         cpus.append(s.cpu_s)
     out.chmod(out.stat().st_mode | stat.S_IEXEC)
-    # GetProcessTimes/PeakWorkingSetSize describe Bash itself on Windows,
-    # not the compiler child launched by the hermetic product wrapper.
-    # Keep end-to-end wall time; unavailable compiler metrics are not zero.
-    if sys.platform == "win32" and len(cmd) > 1 and Path(cmd[1]) == PRODUCT_COMPILER_RUNNER:
+    # On Windows, use Win32 Job Object child-tree CPU & PeakJobMemoryUsed when available;
+    # fall back to nan only when Job Object binding was unavailable.
+    if (
+        sys.platform == "win32"
+        and len(cmd) > 1
+        and Path(cmd[1]) == PRODUCT_COMPILER_RUNNER
+        and not (getattr(bench_rusage, "WIN32_JOB_LAST_OK", False) and max(rss, default=0.0) > 0.0)
+    ):
         rss = [float("nan")]
         cpus = [float("nan")]
     return None, RunStats(

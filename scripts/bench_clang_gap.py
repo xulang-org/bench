@@ -18,8 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bench_clang_gap_manifest import MANIFEST, ROOT, load_manifest
-from bench_crosslang import resolve_product_compiler
+from bench_clang_gap_manifest import DEFAULT_PERF_EVENTS, MANIFEST, ROOT, collect_perf_stat, load_manifest
+from bench_crosslang import binary_text_bytes, resolve_product_compiler
 from bench_rusage import run_one
 from product_compiler import product_compile_argv
 
@@ -77,6 +77,10 @@ def main() -> int:
     parser.add_argument('--clang', default='clang')
     parser.add_argument('--benches', help='comma-separated smoke subset')
     parser.add_argument('--pairs', type=int, default=15)
+    parser.add_argument('--perf-stat', action='store_true',
+                        help='collect untimed Linux perf stat PMU hardware counters per profile')
+    parser.add_argument('--perf-events', default=DEFAULT_PERF_EVENTS,
+                        help='comma-separated Linux perf events for --perf-stat')
     args = parser.parse_args()
     entries = load_manifest()
     if args.pairs < 1:
@@ -141,7 +145,8 @@ def main() -> int:
                     raise RuntimeError(f'{name}/{label}: compile failed: {compiled.stderr.decode(errors="replace")[-2000:]}')
                 paths[label] = binary
                 row['profiles'][label] = {'binary': str(binary.relative_to(out)), 'sha256': sha(binary),
-                                          'bytes': binary.stat().st_size, 'command': argv}
+                                          'bytes': binary.stat().st_size,
+                                          'text_bytes': binary_text_bytes(binary), 'command': argv}
             work = out / 'runs' / safe
             work.mkdir()
             if entry['kind'] == 'game':
@@ -179,6 +184,11 @@ def main() -> int:
                     row['samples'].append(sample)
                     if sample['rc'] != 0 or sample['stdout_sha256'] != expected:
                         raise RuntimeError(f'{name}/{label}: measured output mismatch, pair {pair}')
+            if args.perf_stat:
+                for label, binary in paths.items():
+                    pmu = collect_perf_stat([str(binary), *entry['args']], cwd=work, events=args.perf_events)
+                    if pmu is not None:
+                        row['profiles'][label]['pmu'] = pmu
             print(f'PASS {name} ({args.pairs} pairs)', flush=True)
         if source_closure() != closure_before:
             raise RuntimeError('source closure changed during measurement')

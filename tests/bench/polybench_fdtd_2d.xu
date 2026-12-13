@@ -1,0 +1,83 @@
+@main
+
+#math
+
+// PolyBench/C-inspired 2D Maxwell FDTD coupled stencil (128x128 x 180 time steps).
+
+fn main() int {
+    nx := 128
+    ny := 128
+    nn := nx * ny
+    tmax := 180
+    inv_nn := 1.0 / f64(nn)
+
+    $ex := []f64{}
+    $ey := []f64{}
+    $hz := []f64{}
+    $i := 0
+    while i < nx {
+        $j := 0
+        while j < ny {
+            ex.push(f64(i * (j + 1)) * inv_nn)
+            ey.push(f64(i * (j + 2)) * inv_nn)
+            hz.push(f64(i * (j + 3)) * inv_nn)
+            j += 1
+        }
+        i += 1
+    }
+
+    $t := 0
+    while t < tmax {
+        ft := f64(t) * 0.01
+        $j := 0
+        while j < ny {
+            ey[j] = ft
+            j += 1
+        }
+        i = 1
+        while i < nx {
+            base := i * ny
+            prev := base - ny
+            j = 0
+            while j < ny {
+                ey[base + j] -= 0.5 * (hz[base + j] - hz[prev + j])
+                j += 1
+            }
+            i += 1
+        }
+        i = 0
+        while i < nx {
+            base := i * ny
+            j = 1
+            while j < ny {
+                ex[base + j] -= 0.5 * (hz[base + j] - hz[base + j - 1])
+                j += 1
+            }
+            i += 1
+        }
+        i = 0
+        while i < nx - 1 {
+            base := i * ny
+            nxt := base + ny
+            j = 0
+            while j < ny - 1 {
+                hz[base + j] -= 0.7 * (ex[base + j + 1] - ex[base + j] + ey[nxt + j] - ey[base + j])
+                j += 1
+            }
+            i += 1
+        }
+        t += 1
+    }
+
+    $e_energy := 0.0
+    $hz_abs := 0.0
+    $k := 0
+    while k < nn {
+        e_energy += ex[k] * ex[k] + ey[k] * ey[k]
+        hz_abs += math.abs(hz[k])
+        k += 1
+    }
+    println(int(math.floor(e_energy * 100.0 + 0.5)))
+    println(int(math.floor(hz_abs * 100.0 + 0.5)))
+    << 0
+}

@@ -12,7 +12,7 @@ from pathlib import Path
 BENCH_DESCRIPTIONS = {
     "startup": ("进程启动/空 main", "Process startup / empty main", "control"),
     "loop_sum": ("整数累加循环", "Integer loop accumulation", "control"),
-    "fib": ("递归调用 (fib 35)", "Recursive call (fib 35)", "control"),
+    "fib": ("递归调用 (fib 34)", "Recursive call (fib 34)", "control"),
     "nested_loop": ("深度嵌套循环", "Deeply nested loops", "control"),
     "method_sum": ("结构体方法调用", "Struct method dispatch", "control"),
     "f64_sum": ("双精度浮点算术", "Float64 arithmetic", "control"),
@@ -139,6 +139,14 @@ BENCH_DESCRIPTIONS = {
     "raft_sim": ("5 节点 Raft 分布式共识协议仿真", "5-node Raft consensus protocol sim", "storage"),
     "onebrc_parallel": ("1BRC 启发 8-worker 并行聚合", "1BRC-style 8-worker parallel agg", "concurrency"),
     "resp_kv_concurrent": ("8-worker 并发 RESP2 KV 引擎", "8-worker concurrent RESP2 KV engine", "concurrency"),
+    "polybench_cholesky": ("PolyBench SPD 矩阵 Cholesky 分解与求解", "PolyBench Cholesky LL^T & triangular solve", "algo"),
+    "polybench_fdtd_2d": ("PolyBench 2D FDTD 电磁波耦合差分", "PolyBench 2D Maxwell FDTD wave stencil", "graphics"),
+    "blake3_merkle": ("BLAKE3 分块压缩与二叉 Merkle 哈希", "BLAKE3 chunked compression & Merkle tree", "crypto"),
+    "rans_entropy_codec": ("rANS 查表式非对称数字系统熵编解码", "Table-driven 32-bit rANS entropy codec", "systems"),
+    "wasm_stack_vm": ("WebAssembly 结构化栈字节码虚拟机", "WebAssembly structured stack bytecode VM", "control"),
+    "roaring_bitmap_ops": ("Roaring 混合容器压缩位图集合代数", "Roaring hybrid array/bitmap set algebra", "storage"),
+    "dinic_maxflow": ("Dinic 阻塞流最大流求解器", "Dinic blocking-flow maximum flow solver", "algo"),
+    "bvh_ray_mesh": ("3D BVH 构建与 Möller-Trumbore 光线求交", "3D BVH build & Möller-Trumbore ray-mesh tracer", "graphics"),
 }
 
 CATEGORY_NAMES = {
@@ -154,6 +162,131 @@ CATEGORY_NAMES = {
     "crypto": ("密码学与安全", "Cryptography & security"),
     "concurrency": ("并发与多核并行", "Concurrency & parallelism"),
 }
+
+SUITE_FAIRNESS_VERSION = 2
+
+MICRO_BENCHES = frozenset({"startup", "fib", "loop_sum", "method_sum"})
+STDLIB_CRYPTO_BENCHES = frozenset({"sha256_chain", "md5_chain"})
+AES_SOFTWARE_BENCHES = frozenset({
+    "aes128_encrypt", "aes128_decrypt", "aes128_key_setup",
+    "aes192_encrypt", "aes192_decrypt", "aes192_key_setup",
+    "aes256_encrypt", "aes256_decrypt", "aes256_key_setup",
+})
+
+CONCURRENCY_MODELS: dict[str, dict] = {
+    "chan_ping": {
+        "xu": "M:N cooperative coroutines + chan",
+        "go": "M:N goroutines + chan",
+        "rust": "OS std::thread + mpsc::sync_channel",
+        "same_model_peers": ["go"],
+        "cross_model_peers": ["rust"],
+    },
+    "http_concurrent": {
+        "xu": "M:N coroutines + net/http",
+        "go": "M:N goroutines + net/http",
+        "rust": "OS std::thread + std::net::TcpListener",
+        "same_model_peers": ["go"],
+        "cross_model_peers": ["rust"],
+    },
+    "thread_ring": {
+        "xu": "503 M:N cooperative coroutines + chan",
+        "go": "503 M:N goroutines + chan",
+        "rust": "503 OS std::thread + mpsc::sync_channel",
+        "c": "503 OS pthreads/Win32 threads + condvar",
+        "same_model_peers": ["go"],
+        "cross_model_peers": ["rust", "c"],
+    },
+    "skynet": {
+        "xu": "10-ary M:N coroutine fan-out + chan",
+        "go": "10-ary goroutine fan-out + chan",
+        "rust": "Fixed OS thread pool + work-stealing queue",
+        "same_model_peers": ["go"],
+        "cross_model_peers": ["rust"],
+    },
+    "parallel_mapreduce": {
+        "xu": "8 M:N coroutine workers + chan",
+        "go": "8 goroutine workers + chan",
+        "rust": "8 OS std::thread workers + mpsc::sync_channel",
+        "same_model_peers": ["go"],
+        "cross_model_peers": ["rust"],
+    },
+    "onebrc_parallel": {
+        "xu": "8 M:N coroutine workers + chan",
+        "go": "8 goroutine workers + chan",
+        "rust": "8 OS std::thread workers + mpsc::sync_channel",
+        "c": "8 OS pthreads/Win32 threads + ring queue",
+        "same_model_peers": ["go"],
+        "cross_model_peers": ["rust", "c"],
+    },
+    "resp_kv_concurrent": {
+        "xu": "8 M:N coroutine workers + chan",
+        "go": "8 goroutine workers + chan",
+        "rust": "8 OS std::thread workers + mpsc::sync_channel",
+        "c": "8 OS pthreads/Win32 threads + ring queue",
+        "same_model_peers": ["go"],
+        "cross_model_peers": ["rust", "c"],
+    },
+}
+
+
+def classify_workload_cohort(name: str, category: str) -> str:
+    if category == "concurrency":
+        return "concurrency"
+    if name in MICRO_BENCHES:
+        return "micro"
+    if name in STDLIB_CRYPTO_BENCHES:
+        return "crypto_stdlib"
+    return "core"
+
+
+def _geomean(values: list[float]) -> float | None:
+    pos = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0]
+    if not pos:
+        return None
+    import math
+    return math.exp(sum(math.log(v) for v in pos) / len(pos))
+
+
+def _peer_cohort_stats(benches: list[dict], peers: tuple[str, ...]) -> dict[str, dict]:
+    stats: dict[str, dict] = {}
+    for peer in peers:
+        key = f"ratio_vs_{peer}"
+        ratios = [
+            b[key] for b in benches
+            if isinstance(b.get(key), (int, float)) and not isinstance(b.get(key), bool) and b[key] > 0
+        ]
+        geo = _geomean(ratios)
+        wins = sum(1 for r in ratios if r <= 1.0)
+        stats[peer] = {
+            "geomean": round(geo, 4) if geo is not None else None,
+            "wins": wins,
+            "compared": len(ratios),
+        }
+    return stats
+
+
+def compute_cohort_summary(benches: list[dict]) -> dict:
+    core_rows = [b for b in benches if b.get("cohort") == "core"]
+    conc_rows = [b for b in benches if b.get("cohort") == "concurrency"]
+    all_peers = ("c", "rust", "go", "swift", "zig")
+    return {
+        "core_single_thread": {
+            "count": len(core_rows),
+            "peers": _peer_cohort_stats(core_rows, all_peers),
+        },
+        "full_suite": {
+            "count": len(benches),
+            "peers": _peer_cohort_stats(benches, all_peers),
+        },
+        "concurrency_same_model": {
+            "count": len(conc_rows),
+            "peers": _peer_cohort_stats(conc_rows, ("go",)),
+        },
+        "concurrency_cross_model": {
+            "count": len(conc_rows),
+            "peers": _peer_cohort_stats(conc_rows, ("rust", "c")),
+        },
+    }
 
 # Single source of truth for the 6 CI platforms and wall-clock-optimal shard split:
 # 20 total concurrent bench jobs (GitHub Actions cap) with 5 macOS jobs (2+3, macOS cap).
@@ -309,9 +442,12 @@ def parse_crosslang_txt(content: str) -> dict:
 def parse_toolchains(content: str) -> dict:
     """Keep versions from the same raw measurement log, never the import host."""
     versions = {}
-    for name in ("clang", "rustc", "go", "swiftc"):
+    for name in ("clang", "rustc", "go", "swiftc", "zig"):
         match = re.search(r"^# " + name + r": (.+)$", content, re.M)
-        versions[name] = match.group(1).strip() if match else None
+        if match:
+            versions[name] = match.group(1).strip()
+        elif name != "zig":
+            versions[name] = None
     return versions
 
 
@@ -328,10 +464,17 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
                        and implementations[name]["wall_ms"] > 0]
             return min(choices, key=lambda impl: impl["wall_ms"]) if choices else None
 
+        def select_best_zig():
+            choices = [implementations[label] for label in ("zig -OReleaseSafe", "zig -OReleaseFast")
+                       if label in implementations and isinstance(implementations[label].get("wall_ms"), (int, float))
+                       and implementations[label]["wall_ms"] > 0]
+            return min(choices, key=lambda impl: impl["wall_ms"]) if choices else None
+
         c_opt = select_best_opt("clang")
         rust_opt = select_best_opt("rustc")
         go_opt = implementations.get("go build")
         swift_opt = implementations.get("swiftc -O")
+        zig_opt = select_best_zig()
 
         desc_zh, desc_en, category = BENCH_DESCRIPTIONS.get(name, (name, name, "algo"))
 
@@ -342,11 +485,12 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
                 return None
             return round(xu["wall_ms"] / peer["wall_ms"], 2)
 
-        benches.append({
+        entry = {
             "name": name,
             "desc_zh": desc_zh,
             "desc_en": desc_en,
             "category": category,
+            "cohort": classify_workload_cohort(name, category),
             "xu_status": xu.get("status", "ok"),
             "xu_error": xu.get("error"),
             "xu_wall_ms": xu.get("wall_ms"),
@@ -357,12 +501,19 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
             "rust_wall_ms": rust_opt["wall_ms"] if rust_opt else None,
             "go_wall_ms": go_opt.get("wall_ms") if go_opt else None,
             "swift_wall_ms": swift_opt.get("wall_ms") if swift_opt else None,
+            "zig_wall_ms": zig_opt.get("wall_ms") if zig_opt else None,
             "ratio_vs_c": calc_ratio(c_opt),
             "ratio_vs_rust": calc_ratio(rust_opt),
             "ratio_vs_go": calc_ratio(go_opt),
             "ratio_vs_swift": calc_ratio(swift_opt),
+            "ratio_vs_zig": calc_ratio(zig_opt),
             "implementations": implementations,
-        })
+        }
+        if name in AES_SOFTWARE_BENCHES:
+            entry["aes_mode"] = "symmetric_software"
+        if name in CONCURRENCY_MODELS:
+            entry["concurrency_models"] = CONCURRENCY_MODELS[name]
+        benches.append(entry)
 
     return {
         "metadata": {
@@ -372,10 +523,12 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
             "platform_id": meta.get("platform_id", "default"),
             "platform_name": meta.get("platform_name", f"{meta.get('os')} ({meta.get('arch')})"),
             "xu_version": meta.get("xu_version", "0.8.8"),
+            "suite_fairness_version": SUITE_FAIRNESS_VERSION,
             "total_benches": len(benches),
             "xu_failed_benches": sum(b['xu_status'] != 'ok' for b in benches),
             "rss_method": meta.get("rss_method", "unrecorded"),
             "toolchains": meta.get("toolchains", {}),
+            "summary": compute_cohort_summary(benches),
             "methodology": "Whole-program wall time, 7 iterations median; Linux RSS from separate post-exec tracing, macOS wait4, Windows peak working set; verified stdout",
         },
         "categories": {k: {"zh": v[0], "en": v[1]} for k, v in CATEGORY_NAMES.items()},
@@ -393,18 +546,45 @@ def generate_markdown_summary(payload: dict) -> str:
         f"- **运行平台 / 架构**: `{platform_label}`",
         f"- **编译器版本**: `Xu v{meta['xu_version']}`",
         f"- **测试负载数量**: `{meta['total_benches']}` 项算法与业务场景",
-        f"- **对比语言**: `C (Clang best O1–O3)`, `Rust (rustc best O1–O3)`, `Go (go build)`, `Swift (-O)`",
+        f"- **对比语言**: `C (Clang best O1–O3)`, `Rust (rustc best O1–O3)`, `Zig (best ReleaseSafe/ReleaseFast)`, `Go (go build)`, `Swift (-O)`",
         f"- **评测准则**: `{meta['methodology']}`",
+        "",
+        "### 📐 统计口径汇总 (Cohort Summary)",
+        "",
+        "| 统计口径 | 负载数 | vs C 最佳 | vs Rust 最佳 | vs Go | vs Swift | vs Zig 最佳 | 说明 |",
+        "|---|---:|---:|---:|---:|---:|---:|---|",
+    ]
+    cohort_rows = [
+        ("单线程同构核心 (`Core`)", "core_single_thread", "剔除并发、微基准启动/折叠项及标准库哈希链"),
+        ("全量负载 (`All`)", "full_suite", "全部实测工作负载几何均值"),
+        ("并发同模型 (`vs Go`)", "concurrency_same_model", "Xu M:N 协程 vs Go goroutine"),
+        ("并发跨模型参照 (`vs Rust/C`)", "concurrency_cross_model", "Xu M:N 协程 vs Rust `std::thread` / C `pthreads`"),
+    ]
+    summary_data = meta.get("summary") or compute_cohort_summary(benches)
+    def _fmt_cohort_cell(stats: dict | None) -> str:
+        if not stats or stats.get("geomean") is None:
+            return "—"
+        return f"{stats['geomean']:.3f}× ({stats['wins']}/{stats['compared']})"
+    for label, key, note in cohort_rows:
+        bucket = summary_data.get(key, {})
+        peers = bucket.get("peers", {})
+        lines.append(
+            f"| {label} | {bucket.get('count', 0)} | "
+            f"{_fmt_cohort_cell(peers.get('c'))} | {_fmt_cohort_cell(peers.get('rust'))} | "
+            f"{_fmt_cohort_cell(peers.get('go'))} | {_fmt_cohort_cell(peers.get('swift'))} | "
+            f"{_fmt_cohort_cell(peers.get('zig'))} | {note} |"
+        )
+    lines.extend([
         "",
         "### 🌟 核心特性与资源开销总览",
         "",
-        "| 特性 / 负载 | Xu | Go | C 最佳 (O1–O3) | Rust 最佳 (O1–O3) | 表现分析 |",
-        "|---|---:|---:|---:|---:|---|",
-    ]
+        "| 特性 / 负载 | Xu | Go | C 最佳 (O1–O3) | Rust 最佳 (O1–O3) | Zig 最佳 | 表现分析 |",
+        "|---|---:|---:|---:|---:|---:|---|",
+    ])
 
     versions = meta.get("toolchains", {})
     lines[8:8] = [f"- **{name}**: `{versions.get(name) or 'not available in this run'}`"
-                  for name in ("clang", "rustc", "go", "swiftc")]
+                  for name in ("clang", "rustc", "go", "swiftc", "zig")]
     key_benches = [
         "startup", "chan_ping", "loop_sum", "matmul", "sroa_vec3", "aes128_encrypt",
         "plb2_nqueen", "scimark_fft", "awfy_richards", "treap_ops",
@@ -416,17 +596,18 @@ def generate_markdown_summary(payload: dict) -> str:
         c_str = f"{item['c_wall_ms']:.1f}ms" if item['c_wall_ms'] else "—"
         rust_str = f"{item['rust_wall_ms']:.1f}ms" if item['rust_wall_ms'] else "—"
         go_str = f"{item['go_wall_ms']:.1f}ms" if item['go_wall_ms'] else "—"
+        zig_str = f"{item['zig_wall_ms']:.1f}ms" if item.get('zig_wall_ms') else "—"
         note = ""
         if item['xu_wall_ms'] is None:
             note = item['xu_status']
         elif kb == "startup":
             note = f"极速冷启动，领先 Go {round((item['go_wall_ms']/item['xu_wall_ms']-1)*100)}%" if item['go_wall_ms'] else "极速原生冷启动"
         elif kb == "chan_ping":
-            note = "原生轻量协程与 Channel 高性能调度"
+            note = "Xu M:N 微协程调度（vs Go goroutine 同模型 / Rust OS 线程跨模型参照）"
         elif kb == "sroa_vec3":
             note = "SROA 字段标量展开消除冗余访问"
         elif kb == "aes128_encrypt":
-            note = "纯软件算法实现，表现稳健"
+            note = "对称纯软件字节查表实现（硬件 #crypto/aes 见 stdlib）"
         elif kb == "plb2_nqueen":
             note = "PLB2 位运算回溯搜索"
         elif kb == "scimark_fft":
@@ -436,14 +617,14 @@ def generate_markdown_summary(payload: dict) -> str:
         elif kb == "treap_ops":
             note = "节点池分裂合并动态树结构"
         xu_str = f"{item['xu_wall_ms']:.2f}ms" if item['xu_wall_ms'] is not None else item['xu_status']
-        lines.append(f"| **{item['desc_zh']}** (`{kb}`) | **{xu_str}** | {go_str} | {c_str} | {rust_str} | {note} |")
+        lines.append(f"| **{item['desc_zh']}** (`{kb}`) | **{xu_str}** | {go_str} | {c_str} | {rust_str} | {zig_str} | {note} |")
 
     lines.extend([
         "",
         "### 📊 全量横向性能对比表 (Wall Time 中位数，ms)",
         "",
-        "| 负载类别 | 负载名称 | Xu (ms) | Go (ms) | C 最佳 (ms) | Rust 最佳 (ms) | Xu / 最佳对照 |",
-        "|---|---|---:|---:|---:|---:|---:|",
+        "| 负载类别 | 负载名称 | Xu (ms) | Go (ms) | C 最佳 (ms) | Rust 最佳 (ms) | Zig 最佳 (ms) | Xu / 最佳对照 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
     ])
 
     for b in benches:
@@ -451,10 +632,11 @@ def generate_markdown_summary(payload: dict) -> str:
         c_val = f"{b['c_wall_ms']:.2f}" if b['c_wall_ms'] is not None else "—"
         rust_val = f"{b['rust_wall_ms']:.2f}" if b['rust_wall_ms'] is not None else "—"
         go_val = f"{b['go_wall_ms']:.2f}" if b['go_wall_ms'] is not None else "—"
+        zig_val = f"{b['zig_wall_ms']:.2f}" if b.get('zig_wall_ms') is not None else "—"
         ratio_c = f"{b['ratio_vs_c']}×" if b['ratio_vs_c'] is not None else "—"
         xu_val = f"{b['xu_wall_ms']:.2f}" if b['xu_wall_ms'] is not None else b['xu_status']
         lines.append(
-            f"| {cat_zh} | `{b['name']}`<br><small>{b['desc_zh']}</small> | **{xu_val}** | {go_val} | {c_val} | {rust_val} | {ratio_c} |"
+            f"| {cat_zh} | `{b['name']}`<br><small>{b['desc_zh']}</small> | **{xu_val}** | {go_val} | {c_val} | {rust_val} | {zig_val} | {ratio_c} |"
         )
 
     lines.append("")
@@ -495,10 +677,10 @@ def generate_multi_arch_summary(aggregated: dict) -> str:
 
     # Versions belong to each measured platform, not the aggregation host.
     lines.extend(["", "### 编译工具链版本 / Measured toolchains", "",
-                  "| Platform | Clang | Rust | Go | Swift |", "|---|---|---|---|---|"])
+                  "| Platform | Clang | Rust | Go | Swift | Zig |", "|---|---|---|---|---|---|"])
     for pid, data in platforms.items():
         versions = data.get("metadata", {}).get("toolchains", {})
-        values = [versions.get(name) or "unavailable" for name in ("clang", "rustc", "go", "swiftc")]
+        values = [versions.get(name) or "unavailable" for name in ("clang", "rustc", "go", "swiftc", "zig")]
         lines.append("| " + " | ".join([pid, *values]) + " |")
     lines.append("")
 
@@ -521,6 +703,29 @@ def generate_multi_arch_summary(aggregated: dict) -> str:
             else:
                 row.append("—")
         lines.append("| " + " | ".join(row) + " |")
+
+    lines.extend([
+        "",
+        "### 📐 六平台统计口径汇总（单线程同构核心 Core vs 全量 All vs 并发模型）",
+        "",
+        "| 平台 | Core vs Clang | Core vs rustc | All vs Clang | All vs rustc | 并发 vs Go (同模型) | 并发 vs Rust (OS线程) |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ])
+    for pid, pdata in platforms.items():
+        pbs = pdata.get("benches", [])
+        psummary = pdata.get("metadata", {}).get("summary") or compute_cohort_summary(
+            [{**b, "cohort": b.get("cohort") or classify_workload_cohort(b["name"], b.get("category", "algo"))} for b in pbs]
+        )
+        def _fmt_p(bucket_key: str, peer: str) -> str:
+            st = psummary.get(bucket_key, {}).get("peers", {}).get(peer)
+            if not st or st.get("geomean") is None:
+                return "—"
+            return f"{st['geomean']:.3f}× ({st['wins']}/{st['compared']})"
+        lines.append(
+            f"| `{pid}` | {_fmt_p('core_single_thread', 'c')} | {_fmt_p('core_single_thread', 'rust')} | "
+            f"{_fmt_p('full_suite', 'c')} | {_fmt_p('full_suite', 'rust')} | "
+            f"{_fmt_p('concurrency_same_model', 'go')} | {_fmt_p('concurrency_cross_model', 'rust')} |"
+        )
 
     lines.extend([
         "",

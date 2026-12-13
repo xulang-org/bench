@@ -1,0 +1,208 @@
+@main
+
+// Dinic blocking-flow maximum flow solver (BFS level graph + DFS current-arc optimization).
+// Runs on 64 deterministic 512-vertex layered flow networks with skip and lateral residual edges.
+
+const MOD_V = 1000000007
+const N_VERTS = 512
+const SRC = 0
+const SINK = 511
+const LAYERS = 15
+const PER = 34
+const INF_CAP = 1000000000000
+const MAX_EDGES = 6600
+
+fn add_edge(
+    head $&[]int,
+    to $&[]int,
+    cap $&[]int,
+    nxt $&[]int,
+    ecnt $&[]int,
+    u int,
+    v int,
+    c int
+) {
+    e := ecnt[0]
+    to[e] = v
+    cap[e] = c
+    nxt[e] = head[u]
+    head[u] = e
+    e2 := e + 1
+    to[e2] = u
+    cap[e2] = 0
+    nxt[e2] = head[v]
+    head[v] = e2
+    ecnt[0] = e + 2
+}
+
+fn dinic_dfs(
+    u int,
+    pushed int,
+    to &[]int,
+    cap $&[]int,
+    nxt &[]int,
+    level &[]int,
+    cur $&[]int
+) int {
+    if u == SINK || pushed == 0 {
+        << pushed
+    }
+    $e := cur[u]
+    while e != -1 {
+        cur[u] = e
+        if cap[e] > 0 {
+            v := to[e]
+            if level[v] == level[u] + 1 {
+                $mn := pushed
+                if cap[e] < mn {
+                    mn = cap[e]
+                }
+                tr := dinic_dfs(v, mn, to, cap, nxt, level, cur)
+                if tr > 0 {
+                    cap[e] = cap[e] - tr
+                    cap[e ^ 1] = cap[e ^ 1] + tr
+                    << tr
+                }
+            }
+        }
+        e = nxt[e]
+    }
+    << 0
+}
+
+fn main() int {
+    $head := []int{}
+    $level := []int{}
+    $q := []int{}
+    $cur := []int{}
+    $i := 0
+    while i < N_VERTS {
+        head.push(-1)
+        level.push(-1)
+        q.push(0)
+        cur.push(-1)
+        i += 1
+    }
+    $to := []int{}
+    $cap := []int{}
+    $nxt := []int{}
+    i = 0
+    while i < MAX_EDGES {
+        to.push(0)
+        cap.push(0)
+        nxt.push(-1)
+        i += 1
+    }
+    $ecnt := []int{}
+    ecnt.push(0)
+
+    $total_flow := 0
+    $ck := 0
+    $g := 0
+    while g < 64 {
+        $rng := (1234567 + g * 1000003) & 2147483647
+        ecnt[0] = 0
+        i = 0
+        while i < N_VERTS {
+            head[i] = -1
+            i += 1
+        }
+
+        $j := 0
+        while j < PER {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            add_edge($&head, $&to, $&cap, $&nxt, $&ecnt, SRC, 1 + j, 80 + ((rng >> 8) % 320))
+            j += 1
+        }
+
+        $layer := 0
+        while layer < LAYERS {
+            base := 1 + layer * PER
+            j = 0
+            while j < PER {
+                u := base + j
+                if layer + 1 < LAYERS {
+                    nbase := 1 + (layer + 1) * PER
+                    $k := 0
+                    while k < 5 {
+                        rng = (rng * 1103515245 + 12345) & 2147483647
+                        dst := (j + k * 7 + ((rng >> 16) % 5)) % PER
+                        add_edge($&head, $&to, $&cap, $&nxt, $&ecnt, u, nbase + dst, 12 + ((rng >> 8) % 110))
+                        k += 1
+                    }
+                }
+                if layer + 2 < LAYERS && (j & 1) == 0 {
+                    sbase := 1 + (layer + 2) * PER
+                    rng = (rng * 1103515245 + 12345) & 2147483647
+                    dst := (j + 11 + ((rng >> 16) % 7)) % PER
+                    add_edge($&head, $&to, $&cap, $&nxt, $&ecnt, u, sbase + dst, 15 + ((rng >> 8) % 60))
+                }
+                rng = (rng * 1103515245 + 12345) & 2147483647
+                add_edge($&head, $&to, $&cap, $&nxt, $&ecnt, u, base + ((j + 1) % PER), 5 + ((rng >> 8) % 45))
+                j += 1
+            }
+            layer += 1
+        }
+
+        lbase := 1 + (LAYERS - 1) * PER
+        j = 0
+        while j < PER {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            add_edge($&head, $&to, $&cap, $&nxt, $&ecnt, lbase + j, SINK, 80 + ((rng >> 8) % 320))
+            j += 1
+        }
+
+        $flow := 0
+        $phases := 0
+        while true {
+            i = 0
+            while i < N_VERTS {
+                level[i] = -1
+                i += 1
+            }
+            level[SRC] = 0
+            $qh := 0
+            $qt := 1
+            q[0] = SRC
+            while qh < qt {
+                u := q[qh]
+                qh += 1
+                $e := head[u]
+                while e != -1 {
+                    if cap[e] > 0 {
+                        v := to[e]
+                        if level[v] < 0 {
+                            level[v] = level[u] + 1
+                            q[qt] = v
+                            qt += 1
+                        }
+                    }
+                    e = nxt[e]
+                }
+            }
+            if level[SINK] < 0 {
+                <-
+            }
+            phases += 1
+            i = 0
+            while i < N_VERTS {
+                cur[i] = head[i]
+                i += 1
+            }
+            while true {
+                p := dinic_dfs(SRC, INF_CAP, &to, $&cap, &nxt, &level, $&cur)
+                if p == 0 {
+                    <-
+                }
+                flow += p
+            }
+        }
+        total_flow += flow
+        ck = (ck * 31 + flow * 17 + phases * 7) % MOD_V
+        g += 1
+    }
+
+    println(total_flow)
+    println(ck)
+    << 0
+}

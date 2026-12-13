@@ -1,6 +1,7 @@
 @main
 
 // Struct + mutating method: 8e6 calls. Language method/ABI capability.
+// Runtime CLI-arg bound prevents closed-form periodic folding after inlining.
 // checksum: 28000000
 struct Acc {
     n int
@@ -11,9 +12,14 @@ fn (a $&Acc) add(x int) {
 }
 
 fn main() int {
+    $limit := 8000000
+    argc := args().len
+    if argc > 1000 {
+        limit -= argc
+    }
     $a := Acc{n: 0}
     $i := 0
-    while i < 8000000 {
+    while i < limit {
         a.add(i & 7)
         i += 1
     }

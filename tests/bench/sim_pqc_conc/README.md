@@ -10,5 +10,5 @@
 | `mlkem_ntt` | `crypto` | FIPS 203 ML-KEM $\mathbb{Z}_{3329}[X]/(X^{256}+1)$ NTT/INTT 与 $k=3$ 矩阵乘 | [`mlkem_ntt.xu`](../mlkem_ntt.xu) | Go / C / Rust / Swift |
 | `related_post_gen` | `data` | Zipf 标签倒排索引与 Top-5 相关文章共现推荐（4,000 篇） | [`related_post_gen.xu`](../related_post_gen.xu) | Go / C / Rust / Swift |
 | `raft_sim` | `storage` | 5 节点 Raft 选举/日志复制/法定提交 + 周期分区（24,000 ticks） | [`raft_sim.xu`](../raft_sim.xu) | Go / C / Rust / Swift |
-| `onebrc_parallel` | `concurrency` | 1BRC 启发 8-worker `chan` 气象行生成、字节解析与站点聚合（3.14M 行） | [`onebrc_parallel.xu`](../onebrc_parallel.xu) | Go / Rust |
-| `resp_kv_concurrent` | `concurrency` | 8-worker 分片 Redis RESP2 协议解析、KV 执行与响应编码（1.31M 次） | [`resp_kv_concurrent.xu`](../resp_kv_concurrent.xu) | Go / Rust |
+| `onebrc_parallel` | `concurrency` | 1BRC 启发 8-worker `chan` 气象行生成、字节解析与站点聚合（3.14M 行） | [`onebrc_parallel.xu`](../onebrc_parallel.xu) | Go / C / Rust |
+| `resp_kv_concurrent` | `concurrency` | 8-worker 分片 Redis RESP2 协议解析、KV 执行与响应编码（1.31M 次） | [`resp_kv_concurrent.xu`](../resp_kv_concurrent.xu) | Go / C / Rust |

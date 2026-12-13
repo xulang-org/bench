@@ -25,8 +25,8 @@ BATCH_K_SPECS: dict[str, tuple[tuple[str, ...], str]] = {
     "mlkem_ntt": (suite.CORE, "crypto"),
     "related_post_gen": (suite.CORE, "data"),
     "raft_sim": (suite.CORE, "storage"),
-    "onebrc_parallel": (("go", "rs"), "concurrency"),
-    "resp_kv_concurrent": (("go", "rs"), "concurrency"),
+    "onebrc_parallel": (("go", "c", "rs"), "concurrency"),
+    "resp_kv_concurrent": (("go", "c", "rs"), "concurrency"),
 }
 
 

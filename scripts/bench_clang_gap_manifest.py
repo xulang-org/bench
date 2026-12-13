@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Validate the frozen 22 micro + 6 Game Xu/Clang comparison manifest."""
+"""Validate the frozen 22 micro + 6 Game Xu/Clang comparison manifest and optional Linux PMU attribution."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,6 +16,65 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from bench_crosslang import BY_NAME as MICRO  # noqa: E402
 from bench_game import BY_NAME as GAME, QUICK_PERF_N  # noqa: E402
 from bench_clang_gap_reference import REFERENCES  # noqa: E402
+
+DEFAULT_PERF_EVENTS = (
+    'instructions,cycles,branches,branch-misses,L1-dcache-load-misses,LLC-load-misses'
+)
+
+
+def parse_perf_stat_csv(stderr_text: str) -> dict[str, int | float]:
+    """Parse `perf stat -x,` CSV lines and derive IPC and branch-miss percentage."""
+    counters: dict[str, int | float] = {}
+    for line in stderr_text.splitlines():
+        parts = line.split(',')
+        if len(parts) < 3:
+            continue
+        raw_val, _unit, event_name = parts[0].strip(), parts[1].strip(), parts[2].strip()
+        if not raw_val or raw_val.startswith('<'):
+            continue
+        base_event = event_name.split(':', 1)[0]
+        try:
+            counters[base_event] = int(raw_val)
+        except ValueError:
+            try:
+                counters[base_event] = float(raw_val)
+            except ValueError:
+                continue
+    insns = counters.get('instructions')
+    cycles = counters.get('cycles')
+    if isinstance(insns, (int, float)) and isinstance(cycles, (int, float)) and cycles > 0:
+        counters['ipc'] = round(float(insns) / float(cycles), 4)
+    branches = counters.get('branches')
+    branch_misses = counters.get('branch-misses')
+    if isinstance(branches, (int, float)) and isinstance(branch_misses, (int, float)) and branches > 0:
+        counters['branch_miss_pct'] = round(float(branch_misses) * 100.0 / float(branches), 4)
+    return counters
+
+
+def collect_perf_stat(
+    argv: list[str],
+    *,
+    cwd: Path | None = None,
+    events: str = DEFAULT_PERF_EVENTS,
+    timeout: int = 120,
+) -> dict[str, int | float] | None:
+    """Run an optional untimed Linux `perf stat -x,` pass and return hardware PMU counters."""
+    perf_bin = shutil.which('perf')
+    if not sys.platform.startswith('linux') or not perf_bin:
+        return None
+    proc = subprocess.run(
+        [perf_bin, 'stat', '-x,', '-e', events, '--', *argv],
+        cwd=cwd or ROOT,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    parsed = parse_perf_stat_csv(proc.stderr)
+    return parsed or None
 
 
 def digest(data: bytes) -> str:
@@ -72,9 +134,25 @@ def load_manifest() -> list[dict]:
     return entries
 
 
-if __name__ == '__main__':
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        '--perf-stat',
+        nargs=argparse.REMAINDER,
+        help='Optional Linux perf stat PMU sampling command: --perf-stat <binary> [args...]',
+    )
+    ap.add_argument('--perf-events', default=DEFAULT_PERF_EVENTS)
+    args = ap.parse_args(argv)
     try:
         entries = load_manifest()
     except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
         raise SystemExit(f'clang-gap manifest: FAIL: {exc}')
     print(f'clang-gap manifest: PASS ({len(entries)} entries; 22 micro, 6 Game)')
+    if args.perf_stat:
+        pmu = collect_perf_stat(args.perf_stat, events=args.perf_events)
+        print(json.dumps({'pmu': pmu}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
