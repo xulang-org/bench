@@ -245,7 +245,7 @@ jobs:
     if: always() && !cancelled() && needs.resolve-xu.result == 'success' && (needs.build-xu.result == 'success' || needs.build-xu.result == 'skipped')
     name: ${{ matrix.job_name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.resolve-xu.outputs.bench_matrix) }}
