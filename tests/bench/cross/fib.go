@@ -1,14 +1,24 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+)
 
 func fib(n int) int {
-	if n < 2 {
-		return n
+	if n == 0 {
+		return 0
+	}
+	if n == 1 {
+		return 1
 	}
 	return fib(n-1) + fib(n-2)
 }
 
 func main() {
-	fmt.Println(fib(34))
+	n := 34
+	if len(os.Args) > 1000 {
+		n -= 1
+	}
+	fmt.Println(fib(n))
 }

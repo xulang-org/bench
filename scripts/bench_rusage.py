@@ -6,8 +6,9 @@ Live curve: poll RSS while the child runs (libproc /proc or ps fallback).
 """
 from __future__ import annotations
 
-import os
+import ctypes
 import functools
+import os
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,118 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape
+
+
+
+WIN32_JOB_LAST_OK: bool = False
+
+
+class _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("TotalUserTime", ctypes.c_int64),
+        ("TotalKernelTime", ctypes.c_int64),
+        ("ThisPeriodTotalUserTime", ctypes.c_int64),
+        ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+        ("TotalPageFaultCount", ctypes.c_uint32),
+        ("TotalProcesses", ctypes.c_uint32),
+        ("ActiveProcesses", ctypes.c_uint32),
+        ("TotalTerminatedProcesses", ctypes.c_uint32),
+    ]
+
+
+class _IO_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ("ReadOperationCount", ctypes.c_uint64),
+        ("WriteOperationCount", ctypes.c_uint64),
+        ("OtherOperationCount", ctypes.c_uint64),
+        ("ReadTransferCount", ctypes.c_uint64),
+        ("WriteTransferCount", ctypes.c_uint64),
+        ("OtherTransferCount", ctypes.c_uint64),
+    ]
+
+
+class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", ctypes.c_uint32),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", ctypes.c_uint32),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", ctypes.c_uint32),
+        ("SchedulingClass", ctypes.c_uint32),
+    ]
+
+
+class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+        ("IoInfo", _IO_COUNTERS),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+def _create_and_bind_win32_job(proc_handle: int) -> int | None:
+    """Create an anonymous Win32 Job Object and bind *proc_handle* so child compiler trees are accounted."""
+    if sys.platform != "win32":
+        return None
+    k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    k32.CreateJobObjectW.restype = ctypes.c_void_p
+    k32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    k32.AssignProcessToJobObject.restype = ctypes.c_int
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    if not k32.AssignProcessToJobObject(job, ctypes.c_void_p(proc_handle)):
+        k32.CloseHandle(ctypes.c_void_p(job))
+        return None
+    return int(job)
+
+
+def _query_and_close_win32_job(job: int | None) -> tuple[float, float, int] | None:
+    """Return (user_s, sys_s, peak_job_memory_bytes) across all processes in *job*, then close handle."""
+    if not job or sys.platform != "win32":
+        return None
+    k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    k32.QueryInformationJobObject.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    k32.QueryInformationJobObject.restype = ctypes.c_int
+    try:
+        acct = _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
+        ret_len = ctypes.c_uint32(0)
+        ok_acct = k32.QueryInformationJobObject(
+            ctypes.c_void_p(job),
+            1,  # JobObjectBasicAccountingInformation
+            ctypes.byref(acct),
+            ctypes.sizeof(acct),
+            ctypes.byref(ret_len),
+        )
+        ext = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        ok_ext = k32.QueryInformationJobObject(
+            ctypes.c_void_p(job),
+            9,  # JobObjectExtendedLimitInformation
+            ctypes.byref(ext),
+            ctypes.sizeof(ext),
+            ctypes.byref(ret_len),
+        )
+        if not ok_acct or not ok_ext:
+            return None
+        user_s = float(acct.TotalUserTime) * 1e-7
+        sys_s = float(acct.TotalKernelTime) * 1e-7
+        peak_bytes = max(int(ext.PeakJobMemoryUsed), int(ext.PeakProcessMemoryUsed))
+        return user_s, sys_s, peak_bytes
+    finally:
+        k32.CloseHandle(ctypes.c_void_p(job))
 
 
 def peak_rss_method() -> str:
@@ -117,6 +230,13 @@ def _run_one_win32(
     p: subprocess.Popen,
     timeout_s: float | None = None,
 ) -> tuple[int, _Win32Rusage]:
+    global WIN32_JOB_LAST_OK
+    WIN32_JOB_LAST_OK = False
+    job: int | None = None
+    try:
+        job = _create_and_bind_win32_job(int(p._handle))
+    except Exception:
+        job = None
     try:
         p.wait(timeout=timeout_s)
         rc = p.returncode
@@ -131,8 +251,13 @@ def _run_one_win32(
     peak_bytes = 0
     user_s = 0.0
     sys_s = 0.0
+    job_metrics: tuple[float, float, int] | None = None
+    if job is not None:
+        try:
+            job_metrics = _query_and_close_win32_job(job)
+        except Exception:
+            job_metrics = None
     try:
-        import ctypes
         from ctypes import wintypes
 
         handle = int(p._handle)
@@ -174,6 +299,14 @@ def _run_one_win32(
             peak_bytes = int(pmc.PeakWorkingSetSize)
     except Exception:
         pass
+
+    if job_metrics is not None:
+        j_user, j_sys, j_peak = job_metrics
+        if j_peak > 0 or (j_user + j_sys) > 0.0:
+            user_s = max(user_s, j_user)
+            sys_s = max(sys_s, j_sys)
+            peak_bytes = max(peak_bytes, j_peak)
+            WIN32_JOB_LAST_OK = True
 
     return rc, _Win32Rusage(ru_maxrss=peak_bytes, ru_utime=user_s, ru_stime=sys_s)
 

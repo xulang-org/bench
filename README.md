@@ -14,7 +14,7 @@ wrapper 编译。跨语言对照需要相应语言的工具链。运行时对拍
 实际编译 Xu 负载前，须在 `XU_ROOT` 中准备可执行的 hosted 产品编译器
 （通常为 `bin/xu`；参见 [Xu 仓库说明](https://github.com/xulang-org/xu)）；列出负载和运行
 Python 测试不需要先构建 Xu。跨语言测试按已安装的 Clang、Rust、Go、
-Swift 等工具链运行可用对照，报告中的缺失项不能视为测量结果。
+Swift、Zig 等工具链运行可用对照，报告中的缺失项不能视为测量结果。
 
 ```sh
 export XU_ROOT="${XU_ROOT:-$(cd ../xu && pwd)}"
@@ -38,8 +38,7 @@ python scripts/bench_stdlib.py --xu ../xu/bin/xu.exe --iters=7 --discard-first
 python -m pytest tests scripts/test_bench_game.py
 ```
 
-Windows 的 Xu 编译 wall time 包含隔离包装器开销。优化模式报告中的编译 CPU/RSS
-显示为 `nan`（不可用）：Windows 进程计数只覆盖 Bash 本身，不能将其冒充编译器子进程。
+Windows 的 Xu 编译 wall time 包含隔离包装器开销。评测驱动现通过 Win32 Job Object 绑定编译子进程树（`JobObjectBasicAccountingInformation` 与 `PeakJobMemoryUsed`），直接读取编译器子进程树汇总的 CPU 时间与峰值内存；仅在宿主环境不支持绑定 Job Object 时，编译 CPU/RSS 才回退显示为 `nan`（不可用）。
 已生成的 Xu 程序仍直接执行，运行 CPU/RSS 按目标进程采集。
 RSS 表头标明实际采样协议。编译器提供 `--timings` 时，报告显示各编译阶段的耗时。
 优化模式采样在测得默认模式的基线前使用 60 秒超时，随后按该基线计算超时。
@@ -47,11 +46,11 @@ RSS 表头标明实际采样协议。编译器提供 `--timings` 时，报告显
 标准库文件 I/O 负载在临时目录创建或文件写入失败时返回非零状态，避免将错误标记
 误存为成功的性能样本。
 
-更多负载说明见 [套件索引](tests/bench/README.md)。当前已注册 153 项跨语言负载（可通过 `make list` 查看完整清单），除既有基础能力、标准库/密码学及 [Osprey 24 题](tests/bench/osprey/README.md) 外，还覆盖以下扩充专题：
+更多负载说明见 [套件索引](tests/bench/README.md)。当前已注册 161 项跨语言负载（可通过 `make list` 查看完整清单），除既有基础能力、标准库/密码学及 [Osprey 24 题](tests/bench/osprey/README.md) 外，还覆盖以下扩充专题：
 - 标准库正则热路径 2 题：`regexp_log_ops`、`regexp_search_cap`（Go 标准库 `regexp`、C `libpcre2-8`、Rust `regex` crate 全平台对照，macOS 另含原生 Swift `Regex` 对照）；
 - 经典数据结构、流密码与编解码 5 题：`avl_tree`、`chacha20_stream`、`huffman_coding`、`json_tokenizer`、`lzw_codec`（各提供 5 语言端口）；
 - [PLB2 3 题](tests/bench/plb2/README.md)：`plb2_nqueen`、`plb2_sudoku`、`plb2_bedcov`（MIT 来源，5 语言端口）；
-- 并发调度 2 题：`thread_ring`（Go / Rust）、`skynet`（Go）；
+- 并发调度 2 题：`thread_ring`（Go / C / Rust）、`skynet`（Go / Rust）；
 - [SciMark2 5 题](tests/bench/scimark2/README.md)：`scimark_montecarlo`、`scimark_sor`、`scimark_lu`、`scimark_sparse`、`scimark_fft`（NIST 数值计算核，5 语言端口；Unix C 自动附加 `-lm`）；
 - [AWFY 与进阶 8 题](tests/bench/awfy/README.md)：`awfy_richards`、`awfy_json_parser`、`brainfuck_vm`、`regex_nfa`、`treap_ops`、`astar_maze`、`levenshtein_dp`、`csv_aggregate`（5 语言端口）；
 - [Web 后端、网络协议与序列化 6 题](tests/bench/web_proto/README.md)：`http_router_parse`、`websocket_frame`、`protobuf_varint`、`toml_config_parse`、`template_render`、`hmac_pbkdf2`（5 语言端口）；
@@ -61,15 +60,16 @@ RSS 表头标明实际采样协议。编译器提供 `--timings` 时，报告显
 - [大模型推理、向量检索与音视频编解码 7 题](tests/bench/ai_media/README.md)：`bpe_tokenizer`、`llama_quant_infer`、`hnsw_ann_search`、`qoi_image_codec`、`jpeg_dct_rle`、`audio_biquad_dsp`、`deflate_codec`（5 语言端口）；
 - [图计算、指令集仿真、约束求解与 SAT 7 题](tests/bench/graph_emu_solver/README.md)：`gapbs_pagerank`、`gapbs_sssp_dijkstra`、`gapbs_triangle_count`、`riscv32_emulator`、`awfy_deltablue`、`awfy_havlak`、`cdcl_sat_solver`（5 语言端口）；
 - [生信比对、空间索引、网络路由、纠删码与 UI/文档/棋类 8 题](tests/bench/domains_ext/README.md)：`smith_waterman`、`bwt_fm_index`、`rtree_geospatial`、`ip_radix_lpm`、`reed_solomon_gf256`、`flexbox_layout`、`markdown_render`、`chess_alphabeta`（5 语言端口）；
-- [仿真、后量子密码、Raft 共识与并发引擎 8 题](tests/bench/sim_pqc_conc/README.md)：`des_network_sim`、`lbm_fluid_2d`、`blackscholes_opt`、`mlkem_ntt`、`related_post_gen`、`raft_sim`（5 语言端口），以及 `onebrc_parallel`、`resp_kv_concurrent`（Go / Rust）。
+- [仿真、后量子密码、Raft 共识与并发引擎 8 题](tests/bench/sim_pqc_conc/README.md)：`des_network_sim`、`lbm_fluid_2d`、`blackscholes_opt`、`mlkem_ntt`、`related_post_gen`、`raft_sim`（5 语言端口），以及 `onebrc_parallel`、`resp_kv_concurrent`（Go / C / Rust）；
+- [现代系统、数值计算、密码学、VM 与 3D BVH 8 题（原生 Zig 六语言对照）](tests/bench/modern_sys/README.md)：`polybench_cholesky`、`polybench_fdtd_2d`、`blake3_merkle`、`rans_entropy_codec`、`wasm_stack_vm`、`roaring_bitmap_ops`、`dinic_maxflow`、`bvh_ray_mesh`（各提供 Xu / Go / C / Rust / Swift / 原生 Zig 六语言端口，另为核心代表负载补充 10 项原生 Zig 端口）。
 
-此外，`tests/bench/stdlib/` 提供 14 项确定性标准库效率基准（由 `scripts/bench_stdlib.py` 驱动）：`file_rw`、`filepath_ops`、`io_buffer`、`rand_read`、`strings_io`、`time_rand`，以及覆盖编解码、密码学、同步与正则热路径的 `compress_flate_gzip`、`crypto_aead_kdf`、`csv_xml_parse`、`hash_crc32`、`json_codec`、`regexp_match`、`strconv_float`、`sync_rwmutex_map`。
+此外，`tests/bench/stdlib/` 提供 15 项确定性标准库效率基准（由 `scripts/bench_stdlib.py` 驱动）：`file_rw`、`filepath_ops`、`io_buffer`、`rand_read`、`strings_io`、`time_rand`，以及覆盖编解码、密码学、同步与正则热路径的 `compress_flate_gzip`、`crypto_aead_kdf`、`crypto_aes_hw`（`#crypto/aes` 硬件 AES-NI / ARMv8 Crypto 路径）、`csv_xml_parse`、`hash_crc32`、`json_codec`、`regexp_match`、`strconv_float`、`sync_rwmutex_map`。
 [Osprey 24 题](tests/bench/osprey/README.md) 保持上游原始工作量与 MIT 来源，各题提供 Xu / Go / C / Rust / Swift 端口；C 主机横测在缺少 Clang 时使用 GCC。
 
 `http_concurrent` 使用 16 个 worker，各执行 200 次自环回 HTTP 请求。
 每次请求建立新 TCP 连接，校验响应正文和固定校验和；Xu、Go、Rust 提供对照实现。
 Go 使用 `net/http`，Rust 使用标准库线程与最小 HTTP 服务，结果包含连接、调度和协议开销。
-Xu 0.13.1 的六平台历史横测包含该负载及其 Go、Rust 对照（当时共 72 项负载，现已扩充至 121 项）。
+Xu 0.13.1 的六平台历史横测包含该负载及其 Go、Rust 对照（当时共 72 项负载，现已扩充至 161 项跨语言负载与 14 项确定性标准库基准，并新增原生 Zig `0.17.1` 六语言对照）。
 [Actions 实测记录](https://github.com/xulang-org/bench/actions/runs/44875498918)
 Windows 的临时 TCP 端口会被 `TIME_WAIT` 保留。每次启动该负载前，工具读取实际 IPv4
 动态端口范围与 TCP 表，等待足够容纳 3200 次新连接及 1024 个余量；各语言使用同一准入
@@ -81,11 +81,17 @@ Windows 的临时 TCP 端口会被 `TIME_WAIT` 保留。每次启动该负载前
 `make compile` 默认要求 `reports/bench_compile.baseline.txt`，可以用
 `BENCH_BASELINE=/path/to/baseline.txt` 指定经过校准的基线。
 
-## 测量口径
+## 测量口径与公平性分组
 
 跨语言测试默认取七次独立进程运行的中位数；可用 `--discard-first`
 额外执行并丢弃一次预跑。核对 stdout
 后才接受结果。wall time 和 CPU time 来自直接执行的进程。
+
+为避免不同性质的测试项扭曲单线程同构对比，`scripts/format_summary.py` 按以下口径分层统计并输出 `suite_fairness_version` 元数据：
+- **单线程同构核心（`core_single_thread`）**：默认主对比口径，剔除并发、微基准防折叠/冷启动项以及标准库哈希链；其中 `aes{128,192,256}_{encrypt,decrypt,key_setup}` 已统一为 Xu / C / Rust / Go / Swift 同构纯软件字节查表实现（`#crypto/aes` 硬件路径单独归入 `tests/bench/stdlib/crypto_aes_hw.xu`）。
+- **微基准防折叠（`micro`）**：`fib` 采用显式双基线分支并结合 `loop_sum`、`method_sum` 通过运行时 CLI 参数计数派生迭代/递归上界，防止编译器将跨语言微基准折叠为 `O(1)` 或 `O(log n)`。
+- **并发模型显式标注（`concurrency`）**：7 项并发负载在汇总与元数据中区分**同模型对比**（Xu M:N 协作式微协程 vs Go goroutine）与**跨模型参照**（vs Rust `std::thread` / 工作窃取线程池 / C `pthreads` OS 线程），且不混入单线程核心几何均值。
+- **历史已发布快照差异**：Xu `0.18.2` 已发布的跨语言快照（修订早于本轮公平性重构）仍保留原始测量值，在官网看板与摘要中单独标注其 AES 软硬件路径差异、微基准折叠及并发模型差异。
 
 Linux 的 `wait4.ru_maxrss` 会保留启动器在 exec 前的内存峰值，不能直接
 当作目标程序的 RSS。Linux 因此另行执行相同命令：原生 C 采样器在目标

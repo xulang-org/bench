@@ -1,0 +1,112 @@
+@main
+
+#math
+
+// PolyBench/C-inspired Cholesky LL^T factorization and triangular solve (N=160 x 30 rounds).
+
+fn main() int {
+    n := 160
+    nn := n * n
+    rounds := 30
+    $a := []f64{}
+    $t := 0
+    while t < nn {
+        a.push(0.0)
+        t += 1
+    }
+    $b := []f64{}
+    $y := []f64{}
+    $x := []f64{}
+    t = 0
+    while t < n {
+        b.push(0.0)
+        y.push(0.0)
+        x.push(0.0)
+        t += 1
+    }
+
+    $diag_sum := 0.0
+    $sol_sum := 0.0
+    $r := 0
+    while r < rounds {
+        $i := 0
+        while i < n {
+            b[i] = 1.0 + f64((i + r) % 11) * 0.1
+            $j := 0
+            while j < i {
+                v := f64(((i * 31 + j * 17 + r * 13) % 29) - 14) * 0.002
+                a[i * n + j] = v
+                a[j * n + i] = v
+                j += 1
+            }
+            a[i * n + i] = 10.0 + f64((i * 7 + r * 3) % 19) * 0.1
+            i += 1
+        }
+
+        // Cholesky factorization in-place lower triangle: A = L * L^T
+        i = 0
+        while i < n {
+            row_i := i * n
+            $j := 0
+            while j < i {
+                row_j := j * n
+                $s := a[row_i + j]
+                $k := 0
+                while k < j {
+                    s -= a[row_i + k] * a[row_j + k]
+                    k += 1
+                }
+                a[row_i + j] = s / a[row_j + j]
+                j += 1
+            }
+            $s := a[row_i + i]
+            $k := 0
+            while k < i {
+                v := a[row_i + k]
+                s -= v * v
+                k += 1
+            }
+            a[row_i + i] = math.sqrt(s)
+            i += 1
+        }
+
+        // Forward substitution: L * y = b
+        i = 0
+        while i < n {
+            row_i := i * n
+            $s := b[i]
+            $k := 0
+            while k < i {
+                s -= a[row_i + k] * y[k]
+                k += 1
+            }
+            y[i] = s / a[row_i + i]
+            i += 1
+        }
+
+        // Backward substitution: L^T * x = y
+        i = n - 1
+        while i >= 0 {
+            $s := y[i]
+            $k := i + 1
+            while k < n {
+                s -= a[k * n + i] * x[k]
+                k += 1
+            }
+            x[i] = s / a[i * n + i]
+            i -= 1
+        }
+
+        i = 0
+        while i < n {
+            diag_sum += a[i * n + i]
+            sol_sum += math.abs(x[i])
+            i += 1
+        }
+        r += 1
+    }
+
+    println(int(math.floor(diag_sum * 100.0 + 0.5)))
+    println(int(math.floor(sol_sum * 1000.0 + 0.5)))
+    << 0
+}

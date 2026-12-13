@@ -1,0 +1,149 @@
+@main
+
+// 32-bit table-driven rANS (Asymmetric Numeral Systems) entropy encoder & decoder (PROB_BITS=12, 20 rounds x 64K symbols).
+
+const MOD_V = 1000000007
+const PROB_BITS = 12
+const PROB_SCALE = 4096
+const RANS_L = 8388608
+const NSYM = 64
+
+fn main() int {
+    $raw_w := []int{}
+    $raw_sum := 0
+    $s := 0
+    while s < NSYM {
+        w := (6400 / (s + 4)) + 1
+        raw_w.push(w)
+        raw_sum += w
+        s += 1
+    }
+
+    $freq := []int{}
+    $used := 0
+    s = 0
+    while s < NSYM {
+        $f := (raw_w[s] * PROB_SCALE) / raw_sum
+        if f < 1 { f = 1 }
+        freq.push(f)
+        used += f
+        s += 1
+    }
+    freq[0] = freq[0] + (PROB_SCALE - used)
+
+    $cdf := []int{}
+    cdf.push(0)
+    $sym_lut := []int{}
+    $k := 0
+    while k < PROB_SCALE {
+        sym_lut.push(0)
+        k += 1
+    }
+    s = 0
+    while s < NSYM {
+        c0 := cdf[s]
+        c1 := c0 + freq[s]
+        cdf.push(c1)
+        k = c0
+        while k < c1 {
+            sym_lut[k] = s
+            k += 1
+        }
+        s += 1
+    }
+
+    n := 65536
+    rounds := 20
+    $src := []int{}
+    $dec := []int{}
+    $i := 0
+    while i < n {
+        src.push(0)
+        dec.push(0)
+        i += 1
+    }
+    $out_bytes := []int{}
+    i = 0
+    while i < n * 2 + 16 {
+        out_bytes.push(0)
+        i += 1
+    }
+
+    $rng := 42198765
+    $total_compressed := 0
+    $ck := 0
+    $r := 0
+    while r < rounds {
+        i = 0
+        while i < n {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            slot := (rng >> 10) & 4095
+            if (i & 31) == 0 {
+                src[i] = (slot + r) & 63
+            } else {
+                src[i] = sym_lut[slot]
+            }
+            i += 1
+        }
+
+        // Encode backwards
+        $state := RANS_L
+        $out_len := 0
+        i = n - 1
+        while i >= 0 {
+            sym := src[i]
+            fs := freq[sym]
+            x_max := ((RANS_L >> PROB_BITS) << 8) * fs
+            while state >= x_max {
+                out_bytes[out_len] = state & 255
+                out_len += 1
+                state = state >> 8
+            }
+            state = (state / fs) * PROB_SCALE + cdf[sym] + (state % fs)
+            i -= 1
+        }
+        $fb := 0
+        while fb < 4 {
+            out_bytes[out_len] = state & 255
+            out_len += 1
+            state = state >> 8
+            fb += 1
+        }
+        total_compressed += out_len
+
+        // Decode forwards
+        $pos := out_len
+        pos -= 1
+        b3 := out_bytes[pos]
+        pos -= 1
+        b2 := out_bytes[pos]
+        pos -= 1
+        b1 := out_bytes[pos]
+        pos -= 1
+        b0 := out_bytes[pos]
+        $dstate := (b3 << 24) | (b2 << 16) | (b1 << 8) | b0
+
+        $round_ck := 0
+        i = 0
+        while i < n {
+            slot := dstate & 4095
+            sym := sym_lut[slot]
+            dec[i] = sym
+            dstate = freq[sym] * (dstate >> PROB_BITS) + slot - cdf[sym]
+            while dstate < RANS_L {
+                pos -= 1
+                dstate = (dstate << 8) | out_bytes[pos]
+            }
+            if sym != src[i] { <<< 2 }
+            round_ck = (round_ck * 31 + sym + 1) % MOD_V
+            i += 1
+        }
+        if pos != 0 || dstate != RANS_L { <<< 3 }
+        ck = (ck * 131 + round_ck + out_len) % MOD_V
+        r += 1
+    }
+
+    println(total_compressed)
+    println(ck)
+    << 0
+}

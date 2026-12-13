@@ -89,6 +89,10 @@ RUST_LEVELS = (
     (2, "rustc -O2", ["-C", "opt-level=2"], "o2"),
     (3, "rustc -O3", ["-C", "opt-level=3"], "o3"),
 )
+ZIG_LEVELS = (
+    (1, "zig -OReleaseSafe", ["-OReleaseSafe"], "safe"),
+    (2, "zig -OReleaseFast", ["-OReleaseFast"], "fast"),
+)
 XU_BASE = "Xu"
 
 
@@ -99,13 +103,35 @@ def c_profiles(compiler: str) -> tuple:
 
 
 def c_link_flags() -> list[str]:
-    """Link libm on POSIX platforms for C workloads using <math.h>."""
-    return ["-lm"] if sys.platform != "win32" else []
+    """Link libm and pthreads on POSIX platforms for C math and concurrency workloads."""
+    return ["-lm", "-pthread"] if sys.platform != "win32" else []
 
 
 def swift_link_flags() -> list[str]:
     """Link libm on Linux for Swift workloads emitting floor/math calls."""
     return ["-Xlinker", "-lm"] if sys.platform.startswith("linux") else []
+
+
+def zig_compile_argv(
+    zig_bin: str,
+    src: Path,
+    flags: list[str],
+    out: Path,
+    *,
+    cache_dir: Path,
+) -> list[str]:
+    """Compile a native Zig benchmark executable with isolated cache directories."""
+    return [
+        zig_bin,
+        "build-exe",
+        *flags,
+        "--cache-dir",
+        str(cache_dir / "local"),
+        "--global-cache-dir",
+        str(cache_dir / "global"),
+        f"-femit-bin={out}",
+        str(src),
+    ]
 
 
 PCRE2_BENCHES = frozenset({"regexp_log_ops", "regexp_search_cap"})
@@ -260,6 +286,7 @@ class Bench:
 
 
 CORE = ("go", "c", "rs", "swift")
+CORE_ZIG = ("go", "c", "rs", "swift", "zig")
 APPLE_CRYPTO = CORE if sys.platform == "darwin" else ("go", "c", "rs")
 STDLIB_REGEX = CORE if sys.platform == "darwin" else ("go", "c", "rs")
 
@@ -368,8 +395,8 @@ BENCHES: list[Bench] = [
     Bench("plb2_nqueen", "2279184\n", "PLB2: 15 皇后位运算迭代回溯", CORE),
     Bench("plb2_sudoku", "76429265\n", "PLB2: kudoku 精确覆盖数独求解(10题×20轮)", CORE),
     Bench("plb2_bedcov", "20405663\n25513653603\n", "PLB2: 隐式区间树重叠统计(20万×20万)", CORE),
-    Bench("thread_ring", "407\n", "并发令牌环(503协程×10万次传递)", ("go", "rs")),
-    Bench("skynet", "999000\n", "并发10叉树扇出汇总(2轮×1111任务)", ("go",)),
+    Bench("thread_ring", "407\n", "并发令牌环(503协程×10万次传递)", ("go", "c", "rs")),
+    Bench("skynet", "999000\n", "并发10叉树扇出汇总(2轮×1111任务)", ("go", "rs")),
     Bench("scimark_montecarlo", "3926586\n", "SciMark2: 蒙特卡洛圆周率采样(500万次)", CORE),
     Bench("scimark_sor", "5088322\n", "SciMark2: 100×100 二维 SOR 超松弛(500轮)", CORE),
     Bench("scimark_lu", "15237382\n", "SciMark2: 100×100 稠密矩阵部分主元 LU 分解(30轮)", CORE),
@@ -441,8 +468,17 @@ BENCHES: list[Bench] = [
     Bench("mlkem_ntt", "1022805277\n192364152\n", "NIST ML-KEM Z_3329[X]/(X^256+1) NTT/INTT 与 k=3 矩阵乘(800轮)", CORE),
     Bench("related_post_gen", "20000\n919640609\n", "Zipf 标签倒排索引与 Top-5 相关文章共现推荐(4000篇x96标签)", CORE),
     Bench("raft_sim", "13915\n251318448\n", "5节点 Raft 一致性选举/复制/法定提交与周期分区仿真(24000 ticks)", CORE),
-    Bench("onebrc_parallel", "3145728\n516057439\n", "1BRC 启发 8-worker 并发气象行解析与站点聚合(64分片/314万行)", ("go", "rs")),
-    Bench("resp_kv_concurrent", "1310720\n319053305\n", "8-worker 并发 Redis RESP2 协议解析、KV 执行与响应序列化(131万次)", ("go", "rs")),
+    Bench("onebrc_parallel", "3145728\n516057439\n", "1BRC 启发 8-worker 并发气象行解析与站点聚合(64分片/314万行)", ("go", "c", "rs")),
+    Bench("resp_kv_concurrent", "1310720\n319053305\n", "8-worker 并发 Redis RESP2 协议解析、KV 执行与响应序列化(131万次)", ("go", "c", "rs")),
+    # Batch L: PolyBench, BLAKE3, rANS, Wasm VM, Roaring Bitmaps, Dinic Max-Flow & 3D BVH (6 languages incl. native Zig)
+    Bench("polybench_cholesky", "1584056\n662382\n", "PolyBench: 160阶 SPD 矩阵 Cholesky 分解与前后代三角求解(30轮)", CORE_ZIG),
+    Bench("polybench_fdtd_2d", "1320097\n1455868\n", "PolyBench: 128×128 二维 Maxwell FDTD 电磁波耦合差分模板(180步)", CORE_ZIG),
+    Bench("blake3_merkle", "1920\n8a4483cf130be072ff19f37abf6c1a68c8f38a8ef93f2b376bad743685f1ab7b\n", "BLAKE3 1KiB 分块压缩与二叉 Merkle 树哈希(60轮×32KiB)", CORE_ZIG),
+    Bench("rans_entropy_codec", "903770\n369438019\n", "32位查表式 rANS 非对称数字系统熵编码与无损解码(20轮×64K符号)", CORE_ZIG),
+    Bench("wasm_stack_vm", "5481788\n993054972\n", "WebAssembly 结构化栈字节码虚拟机(函数帧/分支/线性内存, ~548万步)", CORE_ZIG),
+    Bench("roaring_bitmap_ops", "10510971\n962727049\n", "Roaring 混合 Array/Bitmap 压缩位图集合代数与 rank 查询(600次)", CORE_ZIG),
+    Bench("dinic_maxflow", "469628\n547016863\n", "Dinic 阻塞流最大流求解器(BFS层次图+DFS当前弧, 64图×512点)", CORE_ZIG),
+    Bench("bvh_ray_mesh", "26146\n173202367\n", "3D BVH 包围盒树构建与 Möller-Trumbore 光线三角形网格求交(1536面/4万射线)", CORE_ZIG),
 ]
 
 BY_NAME = {b.name: b for b in BENCHES}
@@ -746,6 +782,14 @@ SHARD_WEIGHTS: dict[str, int] = {
     "raft_sim": 2,
     "onebrc_parallel": 2,
     "resp_kv_concurrent": 2,
+    "polybench_cholesky": 2,
+    "polybench_fdtd_2d": 2,
+    "blake3_merkle": 2,
+    "rans_entropy_codec": 2,
+    "wasm_stack_vm": 2,
+    "roaring_bitmap_ops": 2,
+    "dinic_maxflow": 2,
+    "bvh_ray_mesh": 2,
 }
 
 
@@ -764,6 +808,120 @@ def parse_shard(spec: str) -> tuple[int, int]:
     if total < 1 or index < 1 or index > total:
         raise ValueError(f"shard spec {spec!r} out of range (need 1 <= k <= N and N >= 1)")
     return index, total
+
+
+HEAVY_CPU_SPACER_BENCHES = frozenset({
+    "scimark_fft",
+    "scimark_lu",
+    "scimark_sor",
+    "scimark_sparse",
+    "scimark_montecarlo",
+    "cdcl_sat_solver",
+    "llama_quant_infer",
+    "mlkem_ntt",
+    "lbm_fluid_2d",
+    "smith_waterman",
+    "bwt_fm_index",
+    "chess_alphabeta",
+})
+
+
+def interleave_loopback_benches(benches: list[Bench]) -> list[Bench]:
+    """Space loopback TCP workloads across heavy pure-CPU workloads to mask Windows TIME_WAIT recycling."""
+    loopbacks = [b for b in benches if b.loopback_connections > 0]
+    if not loopbacks or len(benches) <= 2:
+        return list(benches)
+    others = [b for b in benches if b.loopback_connections == 0]
+    if not others:
+        return list(benches)
+    heavy = [b for b in others if b.name in HEAVY_CPU_SPACER_BENCHES]
+    regular = [b for b in others if b.name not in HEAVY_CPU_SPACER_BENCHES]
+    cpu_pool = heavy + regular
+    stride = max(1, len(cpu_pool) // len(loopbacks))
+    ordered: list[Bench] = []
+    cpu_idx = 0
+    for lb in loopbacks:
+        ordered.append(lb)
+        end_idx = min(len(cpu_pool), cpu_idx + stride)
+        ordered.extend(cpu_pool[cpu_idx:end_idx])
+        cpu_idx = end_idx
+    ordered.extend(cpu_pool[cpu_idx:])
+    return ordered
+
+
+def binary_text_bytes(path: Path) -> int:
+    """Extract native .text / __TEXT,__text section size in bytes across Mach-O, ELF, and PE."""
+    import struct as _struct
+
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return 0
+    if len(data) < 64:
+        return 0
+    magic_le = _struct.unpack_from("<I", data, 0)[0]
+    if magic_le == 0xFEEDFACF:
+        ncmds = _struct.unpack_from("<I", data, 16)[0]
+        off = 32
+        text_total = 0
+        for _ in range(ncmds):
+            if off + 8 > len(data):
+                break
+            cmd, cmdsize = _struct.unpack_from("<II", data, off)
+            if cmdsize < 8 or off + cmdsize > len(data):
+                break
+            if cmd == 0x19 and cmdsize >= 72:
+                nsects = _struct.unpack_from("<I", data, off + 64)[0]
+                soff = off + 72
+                for _s in range(nsects):
+                    if soff + 80 > off + cmdsize:
+                        break
+                    sectname = data[soff : soff + 16].split(b"\x00", 1)[0]
+                    segname = data[soff + 16 : soff + 32].split(b"\x00", 1)[0]
+                    sz = _struct.unpack_from("<Q", data, soff + 40)[0]
+                    if segname == b"__TEXT" and sectname == b"__text":
+                        text_total += int(sz)
+                    soff += 80
+            off += cmdsize
+        return text_total
+    if data[:4] == b"\x7fELF":
+        ei_class = data[4]
+        if ei_class == 2 and len(data) >= 64:
+            e_shoff = _struct.unpack_from("<Q", data, 40)[0]
+            e_shentsize, e_shnum, e_shstrndx = _struct.unpack_from("<HHH", data, 58)
+            if e_shoff and e_shstrndx < e_shnum:
+                str_hdr = e_shoff + e_shstrndx * e_shentsize
+                if str_hdr + 64 <= len(data):
+                    str_off, str_sz = _struct.unpack_from("<QQ", data, str_hdr + 24)
+                    shstr = data[str_off : str_off + str_sz]
+                    total = 0
+                    for i in range(e_shnum):
+                        sh = e_shoff + i * e_shentsize
+                        if sh + 64 > len(data):
+                            break
+                        nm_off = _struct.unpack_from("<I", data, sh)[0]
+                        sh_size = _struct.unpack_from("<Q", data, sh + 32)[0]
+                        nm = shstr[nm_off:].split(b"\x00", 1)[0] if nm_off < len(shstr) else b""
+                        if nm == b".text":
+                            total += int(sh_size)
+                    return total
+    if data[:2] == b"MZ":
+        pe_off = _struct.unpack_from("<I", data, 0x3C)[0]
+        if pe_off + 24 <= len(data) and data[pe_off : pe_off + 4] == b"PE\x00\x00":
+            nsects = _struct.unpack_from("<H", data, pe_off + 6)[0]
+            opt_sz = _struct.unpack_from("<H", data, pe_off + 20)[0]
+            soff = pe_off + 24 + opt_sz
+            total = 0
+            for _ in range(nsects):
+                if soff + 40 > len(data):
+                    break
+                nm = data[soff : soff + 8].split(b"\x00", 1)[0]
+                vsz, _va, rawsz = _struct.unpack_from("<III", data, soff + 8)
+                if nm == b".text":
+                    total += int(vsz or rawsz)
+                soff += 40
+            return total
+    return 0
 
 
 def partition_shards(benches: list[Bench], total: int) -> list[list[Bench]]:
@@ -848,6 +1006,12 @@ def main():
         default=None,
         help="run 1-based shard k/N using cost-balanced partitioning",
     )
+    ap.add_argument(
+        "--max-text-kib",
+        type=float,
+        default=None,
+        help="optional code-size gate: fail if Xu .text section exceeds this KiB ceiling",
+    )
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
     if args.out:
@@ -868,6 +1032,8 @@ def main():
     if shard_spec is not None:
         shard_index, shard_total = shard_spec
         selected = select_shard(selected, shard_index, shard_total)
+        if not args.benches and not args.list:
+            selected = interleave_loopback_benches(selected)
 
     if args.list:
         if shard_spec is not None:
@@ -981,6 +1147,7 @@ def main():
         "cc": which(c_name),
         "rustc": which("rustc"),
         "swiftc": which("swiftc"),
+        "zig": which("zig"),
     }
     if tools["go"]:
         log(f"# go: {ver_line(['go', 'version'])}")
@@ -990,6 +1157,8 @@ def main():
         log(f"# rustc: {ver_line(['rustc', '--version'])}")
     if tools["swiftc"]:
         log(f"# swiftc: {ver_line(['swiftc', '--version'])}")
+    if tools["zig"]:
+        log(f"# zig: {ver_line(['zig', 'version'])}")
     log("")
 
     jobs: list[tuple[str, str, list[str], Path]] = []
@@ -1071,6 +1240,25 @@ def main():
                 )
             outo = tmp / f"sw_{bench.name}_o{ext}"
             add("swiftc -O", bench.name, ["swiftc", *swift_cache_flags, "-O", "-o", str(outo), *peer_sources(bench.name, "swift"), *swift_link_flags()], outo)
+        zig_src = cross_src(bench.name, "zig")
+        if ("zig" in langs or zig_src.is_file()) and tools["zig"] and not cross_arch:
+            zig_cache = tmp / "zig_cache"
+            if args.full or (want_debug_peers and bench.xu_opt_matrix):
+                out0 = tmp / f"zig_{bench.name}_debug{ext}"
+                add(
+                    "zig -ODebug",
+                    bench.name,
+                    zig_compile_argv(tools["zig"], zig_src, ["-ODebug"], out0, cache_dir=zig_cache),
+                    out0,
+                )
+            for _level, label, flags, tag in ZIG_LEVELS:
+                outz = tmp / f"zig_{bench.name}_{tag}{ext}"
+                add(
+                    label,
+                    bench.name,
+                    zig_compile_argv(tools["zig"], zig_src, flags, outz, cache_dir=zig_cache),
+                    outz,
+                )
 
     log("## runtime + resources + binary size")
     log(
@@ -1107,6 +1295,7 @@ def main():
             continue
         os.chmod(out_bin, 0o755)
         sz = out_bin.stat().st_size
+        tx_sz = binary_text_bytes(out_bin)
         timeout = None
         if name.startswith("xu") and name != XU_BASE and bench in xu_base_s:
             # Unoptimized references may legitimately be much slower than a
@@ -1158,7 +1347,10 @@ def main():
         cpu_ms = st.med_cpu_s * 1000
         if ok == 'OK':
             record(name, bench, 'ok', wall_ms=med_ms, best_ms=best_ms,
-                   rss_mib=st.med_rss_mib, cpu_ms=cpu_ms, bytes=sz)
+                   rss_mib=st.med_rss_mib, cpu_ms=cpu_ms, bytes=sz, text_bytes=tx_sz)
+            if args.max_text_kib is not None and name == XU_BASE and (tx_sz / 1024.0) > args.max_text_kib:
+                fail_mismatch = True
+                log(f"# FAIL: {bench} Xu .text {tx_sz / 1024.0:.1f} KiB > --max-text-kib {args.max_text_kib:.1f}")
         else:
             record(name, bench, 'stdout_mismatch', error=ok)
         spark = sparkline(st.rss_curve) if st.rss_curve else ""
@@ -1259,6 +1451,23 @@ def main():
                         ],
                     )
                 )
+            zig_src = cross_src(bench.name, "zig")
+            if ("zig" in bench.langs or zig_src.is_file()) and tools["zig"] and not cross_arch:
+                zig_ct_cache = tmp / "zig_ct_cache"
+                for _level, label, flags, tag in ZIG_LEVELS:
+                    compile_jobs.append(
+                        (
+                            label,
+                            bench.name,
+                            zig_compile_argv(
+                                tools["zig"],
+                                zig_src,
+                                flags,
+                                tmp / f"ct_zig_{bench.name}_{tag}{ext}",
+                                cache_dir=zig_ct_cache,
+                            ),
+                        )
+                    )
         for name, bench, cmd in compile_jobs:
             try:
                 ms = best_compile(cmd, COMPILE_ITERS) * 1000
@@ -1275,6 +1484,8 @@ def main():
         "rustc -O2",
         "rustc -O3",
         "swiftc -O",
+        "zig -OReleaseSafe",
+        "zig -OReleaseFast",
     )
 
     def size_rows(bench_name: str) -> list[tuple[str, int]]:
@@ -1303,19 +1514,39 @@ def main():
     log("")
     log(
         "## binary size summary  "
-        "(default Xu, C and Rust O1–O3, Go and Swift, KiB, not stripped)"
+        "(default Xu, C and Rust O1–O3, Go, Swift and Zig, KiB, not stripped)"
     )
-    hdr = f"{'bench':<16}" + "".join(f"{p:>12}" for p in SIZE_PEERS)
+    col_widths = [max(12, len(p) + 2) for p in SIZE_PEERS]
+    hdr = f"{'bench':<20}" + "".join(f"{p:>{w}}" for p, w in zip(SIZE_PEERS, col_widths))
     log(hdr)
     for bench in selected:
         rows = {n: sz for n, sz in size_rows(bench.name)}
         cells = []
-        for p in SIZE_PEERS:
+        for p, w in zip(SIZE_PEERS, col_widths):
             if p in rows:
-                cells.append(f"{rows[p] / 1024.0:12.1f}")
+                cells.append(f"{rows[p] / 1024.0:{w}.1f}")
             else:
-                cells.append(f"{'—':>12}")
-        log(f"{bench.name:<16}" + "".join(cells))
+                cells.append(f"{'—':>{w}}")
+        log(f"{bench.name:<20}" + "".join(cells))
+
+    log("")
+    log(
+        "## .text code size summary  "
+        "(native executable code section, KiB)"
+    )
+    log(hdr)
+    job_bins = {(jn, jb): job_out for jn, jb, _jcmd, job_out in jobs}
+    for bench in selected:
+        ok_peers = {n for n, _sz in size_rows(bench.name)}
+        tcells = []
+        for p, w in zip(SIZE_PEERS, col_widths):
+            jb_out = job_bins.get((p, bench.name))
+            tsz = binary_text_bytes(jb_out) if (p in ok_peers and jb_out is not None) else 0
+            if tsz > 0:
+                tcells.append(f"{tsz / 1024.0:{w}.1f}")
+            else:
+                tcells.append(f"{'—':>{w}}")
+        log(f"{bench.name:<20}" + "".join(tcells))
 
     log("")
     log(f"## vs {XU_BASE} by bench  (time/RSS/CPU/size ratios on median)")
