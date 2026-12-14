@@ -93,6 +93,11 @@ Windows 的临时 TCP 端口会被 `TIME_WAIT` 保留。每次启动该负载前
 - **并发模型显式标注（`concurrency`）**：7 项并发负载在汇总与元数据中区分**同模型对比**（Xu M:N 协作式微协程 vs Go goroutine）与**跨模型参照**（vs Rust `std::thread` / 工作窃取线程池 / C `pthreads` OS 线程），且不混入单线程核心几何均值。
 - **历史已发布快照差异**：Xu `0.18.2` 已发布的跨语言快照（修订早于本轮公平性重构）仍保留原始测量值，在官网看板与摘要中单独标注其 AES 软硬件路径差异、微基准折叠及并发模型差异。
 
+对比两次下载的 CI 横测目录（按 `Xu / 最佳原生对手` 比值变化检测多平台回退）可使用：
+```sh
+python3 scripts/compare_runs.py --old /path/to/old-run --new /path/to/new-run --threshold 0.15 --min-platforms 2
+```
+
 Linux 的 `wait4.ru_maxrss` 会保留启动器在 exec 前的内存峰值，不能直接
 当作目标程序的 RSS。Linux 因此另行执行相同命令：原生 C 采样器在目标
 exec 完成后、退出前读取该地址空间的 `VmHWM`，并以 `smaps_rollup` 的
