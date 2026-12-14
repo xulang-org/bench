@@ -3,7 +3,7 @@
 来源：[Nimblesite/osprey](https://github.com/Nimblesite/osprey)，MIT；参考提交
 `aeca2191136a2c1d64349b792118bc45e2557bfe` 的 `benchmarks/cases/`。
 许可全文见 [LICENSE](LICENSE)。Xu 移植对照工作区已逐字节验证的 24 份
-`scratch/*.xu`，并将相同算法直译到 Go / C / Rust / Swift。
+`scratch/*.xu`，并将相同算法直译到 Go / C / Rust。
 [映射清单](cases.json) 给出原题、注册名和金标路径。
 
 所有题保持 Osprey 原始规模；已有类似题继续保留，`osprey_` 名称避免冲突。
@@ -52,7 +52,7 @@
 
 `binarytrees` 为 1200 棵、深度 13 的 owning 树，每棵检查 16383 个 Node，Leaf 为 0。
 `exprtree` 构建 10 棵深度 14 的 owning 算术树后再递归求值，不改成边构建边求值。
-Xu 采用验证过的 owning 接口树；Rust 用 Box/enum，C 用指针和标签，Go/Swift 用引用节点。
+Xu 采用验证过的 owning 接口树；Rust 用 Box/enum，C 用指针和标签，Go 用引用节点。
 C 在每棵树完成后显式释放，对应其他 owning 端口的生命周期；Go 的回收由 GC 决定。
 因此结果包含语言本身的分派、分配、释放成本，不能解释成完全相同的内存布局。
 
@@ -64,14 +64,13 @@ C 在每棵树完成后显式释放，对应其他 owning 端口的生命周期�
 ## 注册和验证约定
 
 Xu 文件位于 `tests/bench/<注册名>.xu`，四种独立端口位于
-`tests/bench/cross/<注册名>.{go,c,rs,swift}`；每题以 CORE 四语言注册到
+`tests/bench/cross/<注册名>.{go,c,rs}`；每题以 CORE 三语言注册到
 `scripts/bench_crosslang.py`，描述带 `Osprey:`，stdout 常量与本目录
 [golden](golden/) 的上游 expected.txt 字节相同。`tests/test_microgap.py` 核验
 24 题完整性、所有端口存在、注册金标与文件一致，并用独立数学公式/算法核验结果。
 新题不加入 Game 注册表，也不更改其官方金标。
 
-本机验收需 `make test`、`make list` 和新题真实横测。Swift 缺失时仍保留端口并明确
-标记未验证；不能把未安装的编译器当作成功样本。C 默认优先 Clang，主机无 Clang 时
+本机验收需 `make test`、`make list` 和新题真实横测。C 默认优先 Clang，主机无 Clang 时
 回退 GCC；也可用 `--cc=gcc` 显式选择，报告标签保留实际编译器。Apple 交叉目标要求 Clang。
 
 ## 跑法

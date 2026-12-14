@@ -58,8 +58,8 @@ class TestBatchLRegistryAndZig(unittest.TestCase):
         for name in ast_names:
             self.assertRegex(name, name_re)
 
-        self.assertEqual(suite.CORE, ("go", "c", "rs", "swift"))
-        self.assertEqual(suite.CORE_ZIG, ("go", "c", "rs", "swift", "zig"))
+        self.assertEqual(suite.CORE, ("go", "c", "rs"))
+        self.assertEqual(suite.CORE_ZIG, ("go", "c", "rs", "zig"))
 
         for name, (langs, cat) in BATCH_L_SPECS.items():
             self.assertIn(name, suite.BY_NAME)

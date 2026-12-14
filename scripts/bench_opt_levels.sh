@@ -10,12 +10,11 @@
 #   scripts/bench_opt_levels.sh                 # full suite
 #   scripts/bench_opt_levels.sh --check         # gate subset
 #   scripts/bench_opt_levels.sh --full --check  # checksum every bench
-#   scripts/bench_opt_levels.sh --save          # Xu+clang+go+rustc+swiftc; RSS/CPU/size/curves + compile
+#   scripts/bench_opt_levels.sh --save          # Xu+clang+go+rustc; RSS/CPU/size/curves + compile
 #   scripts/bench_opt_levels.sh --skip-runtime --save  # compile wall/RSS only; splice into latest
 #   scripts/bench_opt_levels.sh --no-clang      # skip Clang
 #   scripts/bench_opt_levels.sh --no-go         # skip Go
 #   scripts/bench_opt_levels.sh --no-rustc      # skip rustc
-#   scripts/bench_opt_levels.sh --no-swiftc     # skip Swift
 #   scripts/bench_opt_levels.sh --sample-ms=0   # no live RSS curves
 #   XU_BENCH_ITERS=7 scripts/bench_opt_levels.sh --check
 set -euo pipefail
@@ -44,7 +43,6 @@ while [ "$#" -gt 0 ]; do
         --no-clang) PY+=(--no-clang) ;;
         --no-go) PY+=(--no-go) ;;
         --no-rustc) PY+=(--no-rustc) ;;
-        --no-swiftc) PY+=(--no-swiftc) ;;
         --clang=*) PY+=(--clang "${1#*=}") ;;
         --go=*) PY+=(--go "${1#*=}") ;;
         --sample-ms=*) PY+=(--sample-ms "${1#*=}") ;;

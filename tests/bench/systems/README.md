@@ -1,6 +1,6 @@
 # Systems, Tooling & Compression Suite (Batch F)
 
-Self-contained deterministic benchmarks covering compiler front-ends & bytecode VMs, Myers sequence diffing, kernel-style slab memory management, hierarchical timing wheels, block lossless compression, and strict multilingual UTF-8 validation/normalization. All 6 workloads provide five-language ports (`Xu`, `Go`, `C`, `Rust`, `Swift`) with LF-normalized deterministic stdout goldens.
+Self-contained deterministic benchmarks covering compiler front-ends & bytecode VMs, Myers sequence diffing, kernel-style slab memory management, hierarchical timing wheels, block lossless compression, and strict multilingual UTF-8 validation/normalization. All 6 workloads provide four-language ports (`Xu`, `Go`, `C`, `Rust`) with LF-normalized deterministic stdout goldens.
 
 | Benchmark | Domain / Algorithm | Scale | Golden |
 |---|---|---|---|

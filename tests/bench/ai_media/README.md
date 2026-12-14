@@ -1,6 +1,6 @@
 # AI Infrastructure, Media & Signal Codecs Suite (Batch H)
 
-Self-contained deterministic benchmarks covering LLM BPE tokenization, quantized Transformer inference (`llama2.c` style), HNSW approximate nearest neighbor vector search, QOI lossless image coding, JPEG baseline 8×8 DCT/RLE, real-time stereo audio Biquad+FIR DSP, and RFC 1951 DEFLATE compression. All 7 workloads provide five-language ports (`Xu`, `Go`, `C`, `Rust`, `Swift`) with LF-normalized deterministic stdout goldens.
+Self-contained deterministic benchmarks covering LLM BPE tokenization, quantized Transformer inference (`llama2.c` style), HNSW approximate nearest neighbor vector search, QOI lossless image coding, JPEG baseline 8×8 DCT/RLE, real-time stereo audio Biquad+FIR DSP, and RFC 1951 DEFLATE compression. All 7 workloads provide four-language ports (`Xu`, `Go`, `C`, `Rust`) with LF-normalized deterministic stdout goldens.
 
 | Benchmark | Category | Domain / Algorithm | Scale | Golden |
 |---|---|---|---|---|

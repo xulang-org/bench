@@ -41,8 +41,6 @@ class FairnessContractTests(unittest.TestCase):
             self.assertIn("std::env::args().len()", rs_text, name)
             go_text = (ROOT / "tests" / "bench" / "cross" / f"{name}.go").read_text(encoding="utf-8")
             self.assertIn("os.Args", go_text, name)
-            swift_text = (ROOT / "tests" / "bench" / "cross" / f"{name}.swift").read_text(encoding="utf-8")
-            self.assertIn("CommandLine.arguments.count", swift_text, name)
         fib_xu = (ROOT / "tests" / "bench" / "fib.xu").read_text(encoding="utf-8")
         self.assertIn("if n == 0", fib_xu)
         self.assertIn("if n == 1", fib_xu)

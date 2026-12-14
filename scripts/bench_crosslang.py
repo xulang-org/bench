@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Language-capability efficiency suite: Xu vs Go / C / Rust / Swift.
+"""Language-capability efficiency suite: Xu vs Go / C / Rust / Zig.
 
 Same algorithm, same integer width (i64), while-counted loops, locked stdout.
 Not SPECcpu. Ports live in tests/bench/cross/; Xu sources in tests/bench/*.xu.
@@ -105,11 +105,6 @@ def c_profiles(compiler: str) -> tuple:
 def c_link_flags() -> list[str]:
     """Link libm and pthreads on POSIX platforms for C math and concurrency workloads."""
     return ["-lm", "-pthread"] if sys.platform != "win32" else []
-
-
-def swift_link_flags() -> list[str]:
-    """Link libm on Linux for Swift workloads emitting floor/math calls."""
-    return ["-Xlinker", "-lm"] if sys.platform.startswith("linux") else []
 
 
 def zig_compile_argv(
@@ -285,10 +280,10 @@ class Bench:
     loopback_connections: int = 0
 
 
-CORE = ("go", "c", "rs", "swift")
-CORE_ZIG = ("go", "c", "rs", "swift", "zig")
-APPLE_CRYPTO = CORE if sys.platform == "darwin" else ("go", "c", "rs")
-STDLIB_REGEX = CORE if sys.platform == "darwin" else ("go", "c", "rs")
+CORE = ("go", "c", "rs")
+CORE_ZIG = ("go", "c", "rs", "zig")
+APPLE_CRYPTO = CORE
+STDLIB_REGEX = CORE
 
 BENCHES: list[Bench] = [
     Bench("startup", "", "进程启动/空 main", CORE),
@@ -658,9 +653,9 @@ def cross_src(name: str, ext: str) -> Path:
 
 def peer_sources(name: str, ext: str) -> list[str]:
     sources = [str(cross_src(name, ext))]
-    # C includes the header and Rust resolves `mod aes_software`; Go and
-    # Swift need the shared software kernel passed as another source file.
-    if name.startswith(("aes128_", "aes192_", "aes256_")) and ext in ("go", "swift"):
+    # C includes the header and Rust resolves `mod aes_software`; Go needs
+    # the shared software kernel passed as another source file.
+    if name.startswith(("aes128_", "aes192_", "aes256_")) and ext == "go":
         sources.append(str(CROSS / f"aes_software.{ext}"))
     return sources
 
@@ -1087,9 +1082,6 @@ def main():
         clang_arch_flags.extend(["-arch", "x86_64"])
     want_debug_peers = args.full or not args.quick
     tmp = Path(tempfile.mkdtemp(prefix="xu_cross_"))
-    # Swift's default module cache may live outside the writable workspace.
-    # Use a suite-local cache for both runtime builds and compile-time samples.
-    swift_cache_flags = ["-module-cache-path", str(tmp / "swift-module-cache")]
     lines: list[str] = []
 
     def log(s=""):
@@ -1137,7 +1129,7 @@ def main():
     if shard_spec is not None:
         log(f"# shard: {shard_spec[0]}/{shard_spec[1]}")
     if cross_arch:
-        log("# cross-arch peers: clang only (Go/Rust/Swift host binaries omitted)")
+        log("# cross-arch peers: clang only (Go/Rust host binaries omitted)")
     # Cross-target Apple flags require Clang. GCC fallback is host-only and
     # must retain its own identity in every timing/size/compile row.
     c_name = select_c_compiler(args.cc, args.xu_target)
@@ -1146,7 +1138,6 @@ def main():
         "go": which("go"),
         "cc": which(c_name),
         "rustc": which("rustc"),
-        "swiftc": which("swiftc"),
         "zig": which("zig"),
     }
     if tools["go"]:
@@ -1155,8 +1146,6 @@ def main():
         log(f"# {c_name}: {ver_line([c_name, '--version'])}")
     if tools["rustc"]:
         log(f"# rustc: {ver_line(['rustc', '--version'])}")
-    if tools["swiftc"]:
-        log(f"# swiftc: {ver_line(['swiftc', '--version'])}")
     if tools["zig"]:
         log(f"# zig: {ver_line(['zig', 'version'])}")
     log("")
@@ -1228,18 +1217,6 @@ def main():
                         cmd = ["rustc", *flags, "-o", str(out), str(src)]
                     if cmd is not None:
                         add(label, bench.name, cmd, out)
-        if "swift" in langs and tools["swiftc"] and not cross_arch:
-            src = cross_src(bench.name, "swift")
-            if args.full or (want_debug_peers and bench.xu_opt_matrix):
-                out0 = tmp / f"sw_{bench.name}_none{ext}"
-                add(
-                    "swiftc -Onone",
-                    bench.name,
-                    ["swiftc", *swift_cache_flags, "-Onone", "-o", str(out0), *peer_sources(bench.name, "swift"), *swift_link_flags()],
-                    out0,
-                )
-            outo = tmp / f"sw_{bench.name}_o{ext}"
-            add("swiftc -O", bench.name, ["swiftc", *swift_cache_flags, "-O", "-o", str(outo), *peer_sources(bench.name, "swift"), *swift_link_flags()], outo)
         zig_src = cross_src(bench.name, "zig")
         if ("zig" in langs or zig_src.is_file()) and tools["zig"] and not cross_arch:
             zig_cache = tmp / "zig_cache"
@@ -1435,22 +1412,6 @@ def main():
                             cmd_rs = ["rustc", *flags, "-o", str(ct_out), str(src_rs)]
                         if cmd_rs is not None:
                             compile_jobs.append((label, bench.name, cmd_rs))
-            if "swift" in bench.langs and tools["swiftc"] and not cross_arch:
-                compile_jobs.append(
-                    (
-                        "swiftc -O",
-                        bench.name,
-                        [
-                            "swiftc",
-                            *swift_cache_flags,
-                            "-O",
-                            "-o",
-                            str(tmp / f"ct_sw_{bench.name}"),
-                            *peer_sources(bench.name, "swift"),
-                            *swift_link_flags(),
-                        ],
-                    )
-                )
             zig_src = cross_src(bench.name, "zig")
             if ("zig" in bench.langs or zig_src.is_file()) and tools["zig"] and not cross_arch:
                 zig_ct_cache = tmp / "zig_ct_cache"
@@ -1483,7 +1444,6 @@ def main():
         "rustc -O1",
         "rustc -O2",
         "rustc -O3",
-        "swiftc -O",
         "zig -OReleaseSafe",
         "zig -OReleaseFast",
     )
@@ -1514,7 +1474,7 @@ def main():
     log("")
     log(
         "## binary size summary  "
-        "(default Xu, C and Rust O1–O3, Go, Swift and Zig, KiB, not stripped)"
+        "(default Xu, C and Rust O1–O3, Go and Zig, KiB, not stripped)"
     )
     col_widths = [max(12, len(p) + 2) for p in SIZE_PEERS]
     hdr = f"{'bench':<20}" + "".join(f"{p:>{w}}" for p, w in zip(SIZE_PEERS, col_widths))

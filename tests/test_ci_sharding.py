@@ -43,7 +43,6 @@ def _make_shard_report(
         "clang": "Ubuntu clang version 18.1.3",
         "rustc": "rustc 1.84.0",
         "go": "go version go1.23.4 linux/arm64",
-        "swiftc": "Swift version 6.0",
     }
     lines = [
         "# host: Linux aarch64",
@@ -57,7 +56,7 @@ def _make_shard_report(
         f"# benches: {', '.join(benches)}",
         f"# shard: {shard_idx}/{shard_total}",
     ]
-    for key in ("go", "clang", "rustc", "swiftc"):
+    for key in ("go", "clang", "rustc"):
         if tc.get(key):
             lines.append(f"# {key}: {tc[key]}")
     lines.extend([
@@ -284,7 +283,7 @@ class TestShardMergeAndImportCompatibility(unittest.TestCase):
                     (sdir / "compiler-identity.json").write_text(json.dumps(ident), encoding="utf-8")
                     tc = None
                     if idx == bad_tc_idx:
-                        tc = {"clang": "clang 17.0", "rustc": "rustc 1.84.0", "go": "go1.23.4", "swiftc": "Swift 6.0"}
+                        tc = {"clang": "clang 17.0", "rustc": "rustc 1.84.0", "go": "go1.23.4"}
                     rss = "bad-rss" if idx == bad_rss_idx else "linux-post-exec-vmhwm-v1"
                     names = [b.name for b in bucket]
                     if idx == 2 and dup_name and dup_name not in names:
@@ -325,15 +324,14 @@ class TestShardMergeAndImportCompatibility(unittest.TestCase):
             "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)",
             "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
             "go": "go version go1.27.4 linux/amd64",
-            "swiftc": "Swift version 6.4.2 (swift-6.4.2-RELEASE)",
         }
         tc_patch = {
             **tc_base,
-            "swiftc": "Swift version 6.4.3 (swift-6.4.3-RELEASE)",
+            "go": "go version go1.27.5 linux/amd64",
         }
         tc_minor = {
             **tc_base,
-            "swiftc": "Swift version 6.3.1 (swift-6.3.1-RELEASE)",
+            "go": "go version go1.26.1 linux/amd64",
         }
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -363,10 +361,10 @@ class TestShardMergeAndImportCompatibility(unittest.TestCase):
                 platform_shards=plan["platform_shards"],
                 expect_full_registry=True,
             )
-            expected_swift = "Swift version 6.4.2 (swift-6.4.2-RELEASE) / Swift version 6.4.3 (swift-6.4.3-RELEASE)"
-            self.assertEqual(merged["linux-x64"]["metadata"]["toolchains"]["swiftc"], expected_swift)
+            expected_go = "go version go1.27.4 linux/amd64 / go version go1.27.5 linux/amd64"
+            self.assertEqual(merged["linux-x64"]["metadata"]["toolchains"]["go"], expected_go)
             merged_txt = (out_root / "benchmark-reports-linux-x64" / "crosslang.txt").read_text(encoding="utf-8")
-            self.assertIn(f"# swiftc: {expected_swift}", merged_txt)
+            self.assertIn(f"# go: {expected_go}", merged_txt)
 
             site_scripts = ROOT.parent / "xulang-org" / "scripts"
             if (site_scripts / "import-benchmarks.py").is_file():
@@ -377,7 +375,7 @@ class TestShardMergeAndImportCompatibility(unittest.TestCase):
                 spec.loader.exec_module(mod)
                 with patch.object(mod, "require_bench_commit", return_value=None):
                     imported = mod.load(out_root, "0.14.1", "a" * 40, "12345678", "2026-11-27", bench_root=ROOT)
-                self.assertEqual(imported["platforms"]["linux-x64"]["toolchains"]["swiftc"], expected_swift)
+                self.assertEqual(imported["platforms"]["linux-x64"]["toolchains"]["go"], expected_go)
                 self.assertEqual(imported["metadata"]["total_benches"], len(canonical))
 
             # Minor version drift must still fail closed.
