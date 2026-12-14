@@ -274,6 +274,7 @@ class RunStats:
     stdout: str
     # curve from the sample whose wall is closest to median
     rss_curve: tuple[tuple[float, float], ...] = ()
+    iters: int = 0
 
 
 @dataclass(frozen=True)
@@ -557,18 +558,21 @@ def timed_runs(
     timeout_s: float | None = None,
     cwd: Path | None = None,
     before_run=None,
+    adaptive_max_iters: int = 0,
 ) -> RunStats:
     """Wall best/median + median peak RSS + median CPU.
 
     Timing runs never sample (keeps wall clean). If sample_interval_s is set,
-    one extra run captures the RSS curve.
+    one extra run captures the RSS curve. When adaptive_max_iters > n and the
+    initial n samples show high variance (median/best > 1.15) or short wall time
+    (median < 5 ms), sampling continues up to adaptive_max_iters total runs.
     """
     walls: list[float] = []
     rss: list[float] = []
     cpus: list[float] = []
     out = ""
-    total = n + (1 if discard_first else 0)
-    for i in range(total):
+
+    def _run_sample() -> tuple[float, float, float, str]:
         if before_run is not None:
             before_run()
         s = run_one(
@@ -579,13 +583,29 @@ def timed_runs(
         if s.returncode != 0:
             err = s.stderr.decode("utf-8", "replace")[-400:]
             raise SystemExit(f"run failed {path}: {err}")
-        text = s.stdout.decode("utf-8", "replace")
+        return s.wall_s, s.max_rss_mib, s.cpu_s, s.stdout.decode("utf-8", "replace")
+
+    total = n + (1 if discard_first else 0)
+    for i in range(total):
+        w, r, c, text = _run_sample()
         if discard_first and i == 0:
             continue
-        walls.append(s.wall_s)
-        rss.append(s.max_rss_mib)
-        cpus.append(s.cpu_s)
+        walls.append(w)
+        rss.append(r)
+        cpus.append(c)
         out = text
+
+    if adaptive_max_iters > len(walls) and walls:
+        best_w = min(walls)
+        med_w = median(walls)
+        if med_w < 0.005 or (best_w > 0 and (med_w / best_w) > 1.15):
+            while len(walls) < adaptive_max_iters:
+                w, r, c, text = _run_sample()
+                walls.append(w)
+                rss.append(r)
+                cpus.append(c)
+                out = text
+
     curve: tuple[tuple[float, float], ...] = ()
     if sample_interval_s is not None and sample_interval_s > 0:
         if before_run is not None:
@@ -612,6 +632,7 @@ def timed_runs(
         med_cpu_s=median(cpus),
         stdout=out,
         rss_curve=curve,
+        iters=len(walls),
     )
 
 
@@ -1047,6 +1068,12 @@ def main():
         help=f"timed runs per binary (default {RUN_ITERS})",
     )
     ap.add_argument(
+        "--adaptive-max-iters",
+        type=int,
+        default=0,
+        help="extend noisy (median/best > 1.15) or short (< 5ms) runs up to N samples (0 disables)",
+    )
+    ap.add_argument(
         "--discard-first",
         action="store_true",
         help="run once untimed before sampling (drop cold-cache first hit)",
@@ -1078,6 +1105,8 @@ def main():
         Path(args.out).expanduser().parent.mkdir(parents=True, exist_ok=True)
     if args.iters < 1:
         raise SystemExit("--iters must be >= 1")
+    if args.adaptive_max_iters < 0:
+        raise SystemExit("--adaptive-max-iters must be >= 0")
     if args.sample_ms < 0:
         raise SystemExit("--sample-ms must be >= 0")
 
@@ -1188,6 +1217,8 @@ def main():
         "AOT no warmup; startup is an intentional short-process cell; "
         "RSS collected separately on Linux; curve=live poll (libproc|/proc|ps)"
     )
+    if args.adaptive_max_iters > args.iters:
+        log(f"# adaptive_max_iters: {args.adaptive_max_iters}")
     log(f"# rss_method: {peak_rss_method()}")
     log(f"# host: {json.dumps(collect_host_metadata(), ensure_ascii=False, sort_keys=True)}")
     log(
@@ -1373,6 +1404,7 @@ def main():
                     timeout_s=timeout,
                     cwd=run_dirs[bench],
                     before_run=(lambda: wait_for_loopback_capacity(BY_NAME[bench].loopback_connections)) if BY_NAME[bench].loopback_connections else None,
+                    adaptive_max_iters=args.adaptive_max_iters,
                 )
                 break
             except (SystemExit, RuntimeError) as e:
@@ -1406,15 +1438,17 @@ def main():
         med_ms = st.med_s * 1000
         cpu_ms = st.med_cpu_s * 1000
         if ok == 'OK':
+            extra_fields = {"iters": st.iters} if (args.adaptive_max_iters > 0 or st.iters != args.iters) else {}
             record(name, bench, 'ok', wall_ms=med_ms, best_ms=best_ms,
-                   rss_mib=st.med_rss_mib, cpu_ms=cpu_ms, bytes=sz, text_bytes=tx_sz)
+                   rss_mib=st.med_rss_mib, cpu_ms=cpu_ms, bytes=sz, text_bytes=tx_sz, **extra_fields)
             if args.max_text_kib is not None and name == XU_BASE and (tx_sz / 1024.0) > args.max_text_kib:
                 fail_mismatch = True
                 log(f"# FAIL: {bench} Xu .text {tx_sz / 1024.0:.1f} KiB > --max-text-kib {args.max_text_kib:.1f}")
         else:
             record(name, bench, 'stdout_mismatch', error=ok)
         spark = sparkline(st.rss_curve) if st.rss_curve else ""
-        extra = f"  {spark}" if spark else ""
+        iters_note = f"  [n={st.iters}]" if st.iters and st.iters != args.iters else ""
+        extra = (f"  {spark}" if spark else "") + iters_note
         log(
             f"{name:<22} {bench:<14} {best_ms:8.1f} {med_ms:8.1f} "
             f"{st.med_rss_mib:8.2f} {cpu_ms:8.1f} {sz:10d}  {ok}{extra}"
