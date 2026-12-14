@@ -515,22 +515,28 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
             entry["concurrency_models"] = CONCURRENCY_MODELS[name]
         benches.append(entry)
 
+    meta_obj = {
+        "date": meta.get("date", date.today().isoformat()),
+        "os": meta.get("os", "Linux / macOS"),
+        "arch": meta.get("arch", "arm64 / x64"),
+        "platform_id": meta.get("platform_id", "default"),
+        "platform_name": meta.get("platform_name", f"{meta.get('os')} ({meta.get('arch')})"),
+        "xu_version": meta.get("xu_version", "0.8.8"),
+        "suite_fairness_version": SUITE_FAIRNESS_VERSION,
+        "total_benches": len(benches),
+        "xu_failed_benches": sum(b['xu_status'] != 'ok' for b in benches),
+        "rss_method": meta.get("rss_method", "unrecorded"),
+        "toolchains": meta.get("toolchains", {}),
+        "summary": compute_cohort_summary(benches),
+        "methodology": "Whole-program wall time, 7 iterations median; Linux RSS from separate post-exec tracing, macOS wait4, Windows peak working set; verified stdout",
+    }
+    if meta.get("host") is not None:
+        meta_obj["host"] = meta["host"]
+    if meta.get("hosts") is not None:
+        meta_obj["hosts"] = meta["hosts"]
+
     return {
-        "metadata": {
-            "date": meta.get("date", date.today().isoformat()),
-            "os": meta.get("os", "Linux / macOS"),
-            "arch": meta.get("arch", "arm64 / x64"),
-            "platform_id": meta.get("platform_id", "default"),
-            "platform_name": meta.get("platform_name", f"{meta.get('os')} ({meta.get('arch')})"),
-            "xu_version": meta.get("xu_version", "0.8.8"),
-            "suite_fairness_version": SUITE_FAIRNESS_VERSION,
-            "total_benches": len(benches),
-            "xu_failed_benches": sum(b['xu_status'] != 'ok' for b in benches),
-            "rss_method": meta.get("rss_method", "unrecorded"),
-            "toolchains": meta.get("toolchains", {}),
-            "summary": compute_cohort_summary(benches),
-            "methodology": "Whole-program wall time, 7 iterations median; Linux RSS from separate post-exec tracing, macOS wait4, Windows peak working set; verified stdout",
-        },
+        "metadata": meta_obj,
         "categories": {k: {"zh": v[0], "en": v[1]} for k, v in CATEGORY_NAMES.items()},
         "benches": benches,
     }
@@ -797,6 +803,17 @@ def _parse_rss_method(content: str) -> str:
     return match.group(1).strip() if match else "unrecorded"
 
 
+def _parse_host_metadata(content: str) -> dict | None:
+    for match in re.finditer(r"^# host: (.+)$", content, re.M):
+        try:
+            parsed = json.loads(match.group(1).strip())
+        except Exception:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return None
+
+
 def _split_crosslang_sections(content: str) -> dict[str, list[str]]:
     """Split a crosslang.txt report into header, runtime, compile, and size sections."""
     lines = content.splitlines()
@@ -996,7 +1013,7 @@ def merge_platform_shards(
     if not resolved_platform_name:
         resolved_platform_name = f"{resolved_os} ({resolved_arch})"
 
-    parsed_shards: list[tuple[int, int, str, dict, dict, dict, str]] = []
+    parsed_shards: list[tuple[int, int, str, dict, dict, dict, str, dict | None]] = []
     seen_indices: set[int] = set()
     declared_total: int | None = None
     first_identity: dict | None = None
@@ -1055,7 +1072,8 @@ def merge_platform_shards(
             )
 
         shard_parsed = parse_crosslang_txt(content)
-        parsed_shards.append((idx, total, content, identity, toolchains, shard_parsed, rss_method))
+        host_meta = _parse_host_metadata(content)
+        parsed_shards.append((idx, total, content, identity, toolchains, shard_parsed, rss_method, host_meta))
 
     assert declared_total is not None and first_identity is not None
     if expected_shard_total is not None and declared_total != expected_shard_total:
@@ -1071,7 +1089,7 @@ def merge_platform_shards(
 
     all_names: set[str] = set()
     shard_order_names: list[str] = []
-    for idx, _total, _content, _id, _tc, shard_parsed, _rss in parsed_shards:
+    for idx, _total, _content, _id, _tc, shard_parsed, _rss, _host in parsed_shards:
         overlap = all_names & set(shard_parsed)
         if overlap:
             raise ValueError(
@@ -1098,8 +1116,17 @@ def merge_platform_shards(
 
     merged_toolchains = _merge_shard_toolchains(
         platform_id,
-        [(idx, tc) for idx, _total, _content, _id, tc, _parsed, _rss in parsed_shards],
+        [(idx, tc) for idx, _total, _content, _id, tc, _parsed, _rss, _host in parsed_shards],
     )
+
+    hosts: list[dict] = []
+    seen_hosts: set[str] = set()
+    for _idx, _total, _content, _id, _tc, _parsed, _rss, host_meta in parsed_shards:
+        if host_meta is not None:
+            key = json.dumps(host_meta, sort_keys=True, ensure_ascii=False)
+            if key not in seen_hosts:
+                seen_hosts.add(key)
+                hosts.append(host_meta)
 
     merged_txt = _build_merged_crosslang_txt(
         [(idx, total, content) for idx, total, content, *_ in parsed_shards],
@@ -1120,6 +1147,9 @@ def merge_platform_shards(
         "platform_id": platform_id,
         "platform_name": resolved_platform_name,
     }
+    if hosts:
+        meta["host"] = hosts[0]
+        meta["hosts"] = hosts
     payload = build_benchmark_payload(merged_parsed, meta)
     summary_md = generate_markdown_summary(payload)
 
@@ -1270,6 +1300,9 @@ def main():
         "platform_id": args.platform_id,
         "platform_name": args.platform_name or f"{args.os} ({args.arch})",
     }
+    host_meta = _parse_host_metadata(content)
+    if host_meta is not None:
+        meta["host"] = host_meta
     payload = build_benchmark_payload(parsed, meta)
 
     if args.json_out:

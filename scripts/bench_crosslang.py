@@ -21,6 +21,7 @@ import argparse
 import functools
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -950,6 +951,65 @@ def select_shard(benches: list[Bench], index: int, total: int) -> list[Bench]:
     return partition_shards(benches, total)[index - 1]
 
 
+def collect_host_metadata() -> dict[str, object]:
+    """Best-effort host CPU/OS metadata for cross-run comparability."""
+    cpu_model = "unknown"
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+            ).strip()
+            if out:
+                cpu_model = out
+        elif sys.platform.startswith("linux"):
+            cpuinfo = Path("/proc/cpuinfo")
+            if cpuinfo.is_file():
+                for line in cpuinfo.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if ":" in line:
+                        key, val = line.split(":", 1)
+                        if key.strip().lower() in ("model name", "hardware", "processor"):
+                            v = val.strip()
+                            if v and not v.isdigit():
+                                cpu_model = v
+                                break
+            if cpu_model == "unknown":
+                out = subprocess.check_output(
+                    ["lscpu"],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=3,
+                )
+                for line in out.splitlines():
+                    if ":" in line:
+                        key, val = line.split(":", 1)
+                        if key.strip().lower() == "model name" and val.strip():
+                            cpu_model = val.strip()
+                            break
+        elif sys.platform == "win32":
+            cpu_model = (
+                platform.processor().strip()
+                or os.environ.get("PROCESSOR_IDENTIFIER", "").strip()
+                or "unknown"
+            )
+        else:
+            cpu_model = platform.processor().strip() or "unknown"
+    except Exception:
+        cpu_model = "unknown"
+
+    logical_cpus = os.cpu_count() or 0
+    machine = platform.machine().strip() or "unknown"
+    os_release = platform.release().strip() or "unknown"
+    return {
+        "cpu_model": cpu_model,
+        "logical_cpus": logical_cpus,
+        "machine": machine,
+        "os_release": os_release,
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", help="write report here (required unless --list)")
@@ -1054,7 +1114,6 @@ def main():
         )
 
     xu_compiler = resolve_product_xu(args.xu)
-    import platform
     raw_machine = platform.machine().lower()
     if raw_machine in ("arm64", "aarch64"):
         host_machine = "arm64"
@@ -1130,6 +1189,7 @@ def main():
         "RSS collected separately on Linux; curve=live poll (libproc|/proc|ps)"
     )
     log(f"# rss_method: {peak_rss_method()}")
+    log(f"# host: {json.dumps(collect_host_metadata(), ensure_ascii=False, sort_keys=True)}")
     log(
         "# suite: language-capability (same algorithm; int=i64; while-counted)"
     )
