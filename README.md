@@ -1,5 +1,7 @@
 # Xu 基准与横测
 
+[English](README.en.md) · [简体中文](README.md)
+
 Xu 基准工具与负载的独立仓库，覆盖选定的语言能力、标准库、优化模式、编译时间、
 Benchmarks Game、Clang 差距、资源曲线与 stdout 金标。
 
@@ -47,19 +49,19 @@ RSS 表头标明实际采样协议。编译器提供 `--timings` 时，报告显
 
 更多负载说明见 [套件索引](tests/bench/README.md)。当前已注册 161 项跨语言负载（可通过 `make list` 查看完整清单），除既有基础能力、标准库/密码学及 [Osprey 24 题](tests/bench/osprey/README.md) 外，还覆盖以下扩充专题：
 - 标准库正则热路径 2 题：`regexp_log_ops`、`regexp_search_cap`（Go 标准库 `regexp`、C `libpcre2-8`、Rust `regex` crate 全平台对照）；
-- 经典数据结构、流密码与编解码 5 题：`avl_tree`、`chacha20_stream`、`huffman_coding`、`json_tokenizer`、`lzw_codec`（各提供 5 语言端口）；
-- [PLB2 3 题](tests/bench/plb2/README.md)：`plb2_nqueen`、`plb2_sudoku`、`plb2_bedcov`（MIT 来源，5 语言端口）；
+- 经典数据结构、流密码与编解码 5 题：`avl_tree`、`chacha20_stream`、`huffman_coding`、`json_tokenizer`、`lzw_codec`（各提供 4 语言端口）；
+- [PLB2 3 题](tests/bench/plb2/README.md)：`plb2_nqueen`、`plb2_sudoku`、`plb2_bedcov`（MIT 来源，4 语言端口）；
 - 并发调度 2 题：`thread_ring`（Go / C / Rust）、`skynet`（Go / Rust）；
-- [SciMark2 5 题](tests/bench/scimark2/README.md)：`scimark_montecarlo`、`scimark_sor`、`scimark_lu`、`scimark_sparse`、`scimark_fft`（NIST 数值计算核，5 语言端口；Unix C 自动附加 `-lm`）；
-- [AWFY 与进阶 8 题](tests/bench/awfy/README.md)：`awfy_richards`、`awfy_json_parser`、`brainfuck_vm`、`regex_nfa`、`treap_ops`、`astar_maze`、`levenshtein_dp`、`csv_aggregate`（5 语言端口）；
-- [Web 后端、网络协议与序列化 6 题](tests/bench/web_proto/README.md)：`http_router_parse`、`websocket_frame`、`protobuf_varint`、`toml_config_parse`、`template_render`、`hmac_pbkdf2`（5 语言端口）；
-- [数据库与存储检索 6 题](tests/bench/storage/README.md)：`btree_index`、`lsm_compaction`、`bm25_search`、`sql_query_exec`、`consistent_hash`、`wal_log_recovery`（5 语言端口）；
-- [系统编程与工具链 6 题](tests/bench/systems/README.md)：`expr_bytecode_vm`、`myers_diff`、`slab_allocator`、`timing_wheel`、`lz4_block_codec`、`utf8_text_norm`（5 语言端口）；
-- [图形物理、AI/量化、现代密码与并发流水线 8 题](tests/bench/graphics_ai/README.md)：`raytrace_sphere`、`image_sobel_blur`、`physics_collision`、`mlp_inference`、`kmeans_cluster`、`order_book_match`、`x25519_dh`（5 语言端口），以及 `parallel_mapreduce`（Go / Rust）；
-- [大模型推理、向量检索与音视频编解码 7 题](tests/bench/ai_media/README.md)：`bpe_tokenizer`、`llama_quant_infer`、`hnsw_ann_search`、`qoi_image_codec`、`jpeg_dct_rle`、`audio_biquad_dsp`、`deflate_codec`（5 语言端口）；
-- [图计算、指令集仿真、约束求解与 SAT 7 题](tests/bench/graph_emu_solver/README.md)：`gapbs_pagerank`、`gapbs_sssp_dijkstra`、`gapbs_triangle_count`、`riscv32_emulator`、`awfy_deltablue`、`awfy_havlak`、`cdcl_sat_solver`（5 语言端口）；
-- [生信比对、空间索引、网络路由、纠删码与 UI/文档/棋类 8 题](tests/bench/domains_ext/README.md)：`smith_waterman`、`bwt_fm_index`、`rtree_geospatial`、`ip_radix_lpm`、`reed_solomon_gf256`、`flexbox_layout`、`markdown_render`、`chess_alphabeta`（5 语言端口）；
-- [仿真、后量子密码、Raft 共识与并发引擎 8 题](tests/bench/sim_pqc_conc/README.md)：`des_network_sim`、`lbm_fluid_2d`、`blackscholes_opt`、`mlkem_ntt`、`related_post_gen`、`raft_sim`（5 语言端口），以及 `onebrc_parallel`、`resp_kv_concurrent`（Go / C / Rust）；
+- [SciMark2 5 题](tests/bench/scimark2/README.md)：`scimark_montecarlo`、`scimark_sor`、`scimark_lu`、`scimark_sparse`、`scimark_fft`（NIST 数值计算核，4 语言端口；Unix C 自动附加 `-lm`）；
+- [AWFY 与进阶 8 题](tests/bench/awfy/README.md)：`awfy_richards`、`awfy_json_parser`、`brainfuck_vm`、`regex_nfa`、`treap_ops`、`astar_maze`、`levenshtein_dp`、`csv_aggregate`（4 语言端口）；
+- [Web 后端、网络协议与序列化 6 题](tests/bench/web_proto/README.md)：`http_router_parse`、`websocket_frame`、`protobuf_varint`、`toml_config_parse`、`template_render`、`hmac_pbkdf2`（4 语言端口）；
+- [数据库与存储检索 6 题](tests/bench/storage/README.md)：`btree_index`、`lsm_compaction`、`bm25_search`、`sql_query_exec`、`consistent_hash`、`wal_log_recovery`（4 语言端口）；
+- [系统编程与工具链 6 题](tests/bench/systems/README.md)：`expr_bytecode_vm`、`myers_diff`、`slab_allocator`、`timing_wheel`、`lz4_block_codec`、`utf8_text_norm`（4 语言端口）；
+- [图形物理、AI/量化、现代密码与并发流水线 8 题](tests/bench/graphics_ai/README.md)：`raytrace_sphere`、`image_sobel_blur`、`physics_collision`、`mlp_inference`、`kmeans_cluster`、`order_book_match`、`x25519_dh`（4 语言端口），以及 `parallel_mapreduce`（Go / Rust）；
+- [大模型推理、向量检索与音视频编解码 7 题](tests/bench/ai_media/README.md)：`bpe_tokenizer`、`llama_quant_infer`、`hnsw_ann_search`、`qoi_image_codec`、`jpeg_dct_rle`、`audio_biquad_dsp`、`deflate_codec`（4 语言端口）；
+- [图计算、指令集仿真、约束求解与 SAT 7 题](tests/bench/graph_emu_solver/README.md)：`gapbs_pagerank`、`gapbs_sssp_dijkstra`、`gapbs_triangle_count`、`riscv32_emulator`、`awfy_deltablue`、`awfy_havlak`、`cdcl_sat_solver`（4 语言端口）；
+- [生信比对、空间索引、网络路由、纠删码与 UI/文档/棋类 8 题](tests/bench/domains_ext/README.md)：`smith_waterman`、`bwt_fm_index`、`rtree_geospatial`、`ip_radix_lpm`、`reed_solomon_gf256`、`flexbox_layout`、`markdown_render`、`chess_alphabeta`（4 语言端口）；
+- [仿真、后量子密码、Raft 共识与并发引擎 8 题](tests/bench/sim_pqc_conc/README.md)：`des_network_sim`、`lbm_fluid_2d`、`blackscholes_opt`、`mlkem_ntt`、`related_post_gen`、`raft_sim`（4 语言端口），以及 `onebrc_parallel`、`resp_kv_concurrent`（Go / C / Rust）；
 - [现代系统、数值计算、密码学、VM 与 3D BVH 8 题](tests/bench/modern_sys/README.md)：`polybench_cholesky`、`polybench_fdtd_2d`、`blake3_merkle`、`rans_entropy_codec`、`wasm_stack_vm`、`roaring_bitmap_ops`、`dinic_maxflow`、`bvh_ray_mesh`（各提供 Xu / Go / C / Rust 四语言端口）。
 
 此外，`tests/bench/stdlib/` 提供 15 项确定性标准库效率基准（由 `scripts/bench_stdlib.py` 驱动）：`file_rw`、`filepath_ops`、`io_buffer`、`rand_read`、`strings_io`、`time_rand`，以及覆盖编解码、密码学、同步与正则热路径的 `compress_flate_gzip`、`crypto_aead_kdf`、`crypto_aes_hw`（`#crypto/aes` 硬件 AES-NI / ARMv8 Crypto 路径）、`csv_xml_parse`、`hash_crc32`、`json_codec`、`regexp_match`、`strconv_float`、`sync_rwmutex_map`。
@@ -68,7 +70,7 @@ RSS 表头标明实际采样协议。编译器提供 `--timings` 时，报告显
 `http_concurrent` 使用 16 个 worker，各执行 200 次自环回 HTTP 请求。
 每次请求建立新 TCP 连接，校验响应正文和固定校验和；Xu、Go、Rust 提供对照实现。
 Go 使用 `net/http`，Rust 使用标准库线程与最小 HTTP 服务，结果包含连接、调度和协议开销。
-Xu 0.13.1 的六平台历史横测包含该负载及其 Go、Rust 对照（当时共 72 项负载，现已扩充至 161 项跨语言负载与 14 项确定性标准库基准）。
+Xu 0.13.1 的六平台历史横测包含该负载及其 Go、Rust 对照（当时共 72 项负载，现已扩充至 161 项跨语言负载与 15 项确定性标准库基准）。
 [Actions 实测记录](https://github.com/xulang-org/bench/actions/runs/44875498918)
 Windows 的临时 TCP 端口会被 `TIME_WAIT` 保留。每次启动该负载前，工具读取实际 IPv4
 动态端口范围与 TCP 表，等待足够容纳 3200 次新连接及 1024 个余量；各语言使用同一准入
