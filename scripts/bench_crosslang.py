@@ -60,7 +60,11 @@ else:
 os.environ["XU_ROOT"] = str(ROOT)
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from product_compiler import resolve_product_compiler as resolve_hosted_compiler, product_compile_argv
+from product_compiler import (
+    resolve_product_compiler as resolve_hosted_compiler,
+    product_compile_argv,
+    product_compile_env,
+)
 CROSS = BENCH_ROOT / "tests" / "bench" / "cross"
 PRODUCT_XU = ROOT / "bin" / "xu"
 HOST_SEED_RESOLVER = ROOT / "scripts" / "xu_host_seed.sh"
@@ -640,11 +644,11 @@ def _curve_slug(name: str) -> str:
     )
 
 
-def best_compile(cmd: list[str], n: int) -> float:
+def best_compile(cmd: list[str], n: int, *, env: dict[str, str] | None = None) -> float:
     times: list[float] = []
     for _ in range(n):
         t0 = time.perf_counter()
-        p = run(cmd)
+        p = run(cmd, env=env)
         dt = time.perf_counter() - t0
         if p.returncode != 0:
             detail = "\n".join(x for x in (p.stdout.strip(), p.stderr.strip()) if x)
@@ -1454,18 +1458,26 @@ def main():
         log("")
         log("## compile (already-built compilers, best-of-5)")
         log(f"{'impl':<22} {'bench':<14} {'best_ms':>8}")
-        compile_jobs: list[tuple[str, str, list[str]]] = []
+        compile_jobs: list[tuple[str, str, list[str], dict[str, str] | None]] = []
+        xu_ct_cache = tmp / "xu_ct_cache"
+        xu_ct_home = tmp / "xu_ct_home"
+        xu_ct_env = product_compile_env(xu_ct_cache, xu_ct_home, root=ROOT)
         for bench in selected:
             for _level, label, flags, tag in XU_LEVELS:
                 compile_jobs.append(
                     (
                         label,
                         bench.name,
-                        xu_compile_argv(
-                            xu_src(bench.name),
-                            flags,
-                            tmp / f"ct_xu_{bench.name}_{tag}",
-                        ),
+                        [
+                            str(xu_compiler),
+                            "build",
+                            str(xu_src(bench.name)),
+                            *xu_target_flags,
+                            *flags,
+                            "-o",
+                            str(tmp / f"ct_xu_{bench.name}_{tag}{ext}"),
+                        ],
+                        xu_ct_env,
                     )
                 )
             if "go" in bench.langs and tools["go"] and not cross_arch:
@@ -1480,6 +1492,7 @@ def main():
                             str(tmp / f"ct_go_{bench.name}"),
                             *peer_sources(bench.name, "go"),
                         ],
+                        None,
                     )
                 )
             if "c" in bench.langs and tools["cc"] and not (
@@ -1491,7 +1504,7 @@ def main():
                         c_name, src_c, flags, tmp / f"ct_c_{bench.name}_{tag}", clang_arch_flags=clang_arch_flags
                     )
                     if cmd_c is not None:
-                        compile_jobs.append((label, bench.name, cmd_c))
+                        compile_jobs.append((label, bench.name, cmd_c, None))
             if "rs" in bench.langs and tools["rustc"] and not cross_arch:
                 src_rs = cross_src(bench.name, "rs")
                 use_cargo = bench.name in CARGO_REGEX_BENCHES
@@ -1505,7 +1518,7 @@ def main():
                         else:
                             cmd_rs = ["rustc", *flags, "-o", str(ct_out), str(src_rs)]
                         if cmd_rs is not None:
-                            compile_jobs.append((label, bench.name, cmd_rs))
+                            compile_jobs.append((label, bench.name, cmd_rs, None))
             zig_src = cross_src(bench.name, "zig")
             if ("zig" in bench.langs or zig_src.is_file()) and tools["zig"] and not cross_arch:
                 zig_ct_cache = tmp / "zig_ct_cache"
@@ -1521,11 +1534,12 @@ def main():
                                 tmp / f"ct_zig_{bench.name}_{tag}{ext}",
                                 cache_dir=zig_ct_cache,
                             ),
+                            None,
                         )
                     )
-        for name, bench, cmd in compile_jobs:
+        for name, bench, cmd, job_env in compile_jobs:
             try:
-                ms = best_compile(cmd, COMPILE_ITERS) * 1000
+                ms = best_compile(cmd, COMPILE_ITERS, env=job_env) * 1000
                 log(f"{name:<22} {bench:<14} {ms:8.1f}")
             except SystemExit as exc:
                 fail_mismatch = True
