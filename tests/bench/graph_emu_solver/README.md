@@ -1,6 +1,6 @@
 # Graph Analytics, CPU Emulator, AWFY Solvers & CDCL SAT Suite (Batch I)
 
-Self-contained deterministic benchmarks covering UC Berkeley GAPBS graph kernels (pull PageRank, Dijkstra SSSP, degree-oriented Triangle Counting), a full RISC-V RV32I 32-bit CPU emulator, AWFY macro benchmarks (`DeltaBlue` incremental constraint solver & `Havlak` CFG loop finder), and a 2-watched-literal 1-UIP CDCL SAT solver. All 7 workloads provide five-language ports (`Xu`, `Go`, `C`, `Rust`, `Swift`) with LF-normalized deterministic stdout goldens.
+Self-contained deterministic benchmarks covering UC Berkeley GAPBS graph kernels (pull PageRank, Dijkstra SSSP, degree-oriented Triangle Counting), a full RISC-V RV32I 32-bit CPU emulator, AWFY macro benchmarks (`DeltaBlue` incremental constraint solver & `Havlak` CFG loop finder), and a 2-watched-literal 1-UIP CDCL SAT solver. All 7 workloads provide four-language ports (`Xu`, `Go`, `C`, `Rust`) with LF-normalized deterministic stdout goldens.
 
 | Benchmark | Category | Domain / Algorithm | Scale | Golden |
 |---|---|---|---|---|

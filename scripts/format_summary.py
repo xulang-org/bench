@@ -268,7 +268,7 @@ def _peer_cohort_stats(benches: list[dict], peers: tuple[str, ...]) -> dict[str,
 def compute_cohort_summary(benches: list[dict]) -> dict:
     core_rows = [b for b in benches if b.get("cohort") == "core"]
     conc_rows = [b for b in benches if b.get("cohort") == "concurrency"]
-    all_peers = ("c", "rust", "go", "swift", "zig")
+    all_peers = ("c", "rust", "go", "zig")
     return {
         "core_single_thread": {
             "count": len(core_rows),
@@ -442,7 +442,7 @@ def parse_crosslang_txt(content: str) -> dict:
 def parse_toolchains(content: str) -> dict:
     """Keep versions from the same raw measurement log, never the import host."""
     versions = {}
-    for name in ("clang", "rustc", "go", "swiftc", "zig"):
+    for name in ("clang", "rustc", "go", "zig"):
         match = re.search(r"^# " + name + r": (.+)$", content, re.M)
         if match:
             versions[name] = match.group(1).strip()
@@ -473,7 +473,6 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
         c_opt = select_best_opt("clang")
         rust_opt = select_best_opt("rustc")
         go_opt = implementations.get("go build")
-        swift_opt = implementations.get("swiftc -O")
         zig_opt = select_best_zig()
 
         desc_zh, desc_en, category = BENCH_DESCRIPTIONS.get(name, (name, name, "algo"))
@@ -500,12 +499,10 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
             "c_wall_ms": c_opt["wall_ms"] if c_opt else None,
             "rust_wall_ms": rust_opt["wall_ms"] if rust_opt else None,
             "go_wall_ms": go_opt.get("wall_ms") if go_opt else None,
-            "swift_wall_ms": swift_opt.get("wall_ms") if swift_opt else None,
             "zig_wall_ms": zig_opt.get("wall_ms") if zig_opt else None,
             "ratio_vs_c": calc_ratio(c_opt),
             "ratio_vs_rust": calc_ratio(rust_opt),
             "ratio_vs_go": calc_ratio(go_opt),
-            "ratio_vs_swift": calc_ratio(swift_opt),
             "ratio_vs_zig": calc_ratio(zig_opt),
             "implementations": implementations,
         }
@@ -552,13 +549,13 @@ def generate_markdown_summary(payload: dict) -> str:
         f"- **运行平台 / 架构**: `{platform_label}`",
         f"- **编译器版本**: `Xu v{meta['xu_version']}`",
         f"- **测试负载数量**: `{meta['total_benches']}` 项算法与业务场景",
-        f"- **对比语言**: `C (Clang best O1–O3)`, `Rust (rustc best O1–O3)`, `Zig (best ReleaseSafe/ReleaseFast)`, `Go (go build)`, `Swift (-O)`",
+        f"- **对比语言**: `C (Clang best O1–O3)`, `Rust (rustc best O1–O3)`, `Zig (best ReleaseSafe/ReleaseFast)`, `Go (go build)`",
         f"- **评测准则**: `{meta['methodology']}`",
         "",
         "### 📐 统计口径汇总 (Cohort Summary)",
         "",
-        "| 统计口径 | 负载数 | vs C 最佳 | vs Rust 最佳 | vs Go | vs Swift | vs Zig 最佳 | 说明 |",
-        "|---|---:|---:|---:|---:|---:|---:|---|",
+        "| 统计口径 | 负载数 | vs C 最佳 | vs Rust 最佳 | vs Go | vs Zig 最佳 | 说明 |",
+        "|---|---:|---:|---:|---:|---:|---|",
     ]
     cohort_rows = [
         ("单线程同构核心 (`Core`)", "core_single_thread", "剔除并发、微基准启动/折叠项及标准库哈希链"),
@@ -577,8 +574,7 @@ def generate_markdown_summary(payload: dict) -> str:
         lines.append(
             f"| {label} | {bucket.get('count', 0)} | "
             f"{_fmt_cohort_cell(peers.get('c'))} | {_fmt_cohort_cell(peers.get('rust'))} | "
-            f"{_fmt_cohort_cell(peers.get('go'))} | {_fmt_cohort_cell(peers.get('swift'))} | "
-            f"{_fmt_cohort_cell(peers.get('zig'))} | {note} |"
+            f"{_fmt_cohort_cell(peers.get('go'))} | {_fmt_cohort_cell(peers.get('zig'))} | {note} |"
         )
     lines.extend([
         "",
@@ -590,7 +586,7 @@ def generate_markdown_summary(payload: dict) -> str:
 
     versions = meta.get("toolchains", {})
     lines[8:8] = [f"- **{name}**: `{versions.get(name) or 'not available in this run'}`"
-                  for name in ("clang", "rustc", "go", "swiftc", "zig")]
+                  for name in ("clang", "rustc", "go", "zig")]
     key_benches = [
         "startup", "chan_ping", "loop_sum", "matmul", "sroa_vec3", "aes128_encrypt",
         "plb2_nqueen", "scimark_fft", "awfy_richards", "treap_ops",
@@ -683,10 +679,10 @@ def generate_multi_arch_summary(aggregated: dict) -> str:
 
     # Versions belong to each measured platform, not the aggregation host.
     lines.extend(["", "### 编译工具链版本 / Measured toolchains", "",
-                  "| Platform | Clang | Rust | Go | Swift | Zig |", "|---|---|---|---|---|---|"])
+                  "| Platform | Clang | Rust | Go | Zig |", "|---|---|---|---|---|"])
     for pid, data in platforms.items():
         versions = data.get("metadata", {}).get("toolchains", {})
-        values = [versions.get(name) or "unavailable" for name in ("clang", "rustc", "go", "swiftc", "zig")]
+        values = [versions.get(name) or "unavailable" for name in ("clang", "rustc", "go", "zig")]
         lines.append("| " + " | ".join([pid, *values]) + " |")
     lines.append("")
 
@@ -884,7 +880,7 @@ def _merge_shard_toolchains(
 ) -> dict[str, str | None]:
     """Merge per-shard toolchains, tolerating patch-only runner rollout drift."""
     ordered = sorted(shard_toolchains, key=lambda item: item[0])
-    keys: list[str] = ["clang", "rustc", "go", "swiftc"]
+    keys: list[str] = ["clang", "rustc", "go"]
     for _, tc in ordered:
         for key in tc:
             if key not in keys:

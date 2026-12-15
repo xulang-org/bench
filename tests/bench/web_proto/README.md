@@ -1,6 +1,6 @@
 # Web Backend, Network Protocols & Serialization Suite (Batch D)
 
-Self-contained deterministic benchmarks covering real-world web frameworks, protocol codecs, configuration lexing, server-side HTML templating, and key-derivation / token signing hot paths. All 6 workloads provide five-language ports (`Xu`, `Go`, `C`, `Rust`, `Swift`) with LF-normalized deterministic stdout goldens.
+Self-contained deterministic benchmarks covering real-world web frameworks, protocol codecs, configuration lexing, server-side HTML templating, and key-derivation / token signing hot paths. All 6 workloads provide four-language ports (`Xu`, `Go`, `C`, `Rust`) with LF-normalized deterministic stdout goldens.
 
 | Benchmark | Domain / Algorithm | Scale | Golden |
 |---|---|---|---|

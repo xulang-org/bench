@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Xu vs Clang vs Go vs Rustc vs Swiftc runtime + resource sweep.
+"""Xu vs Clang vs Go vs Rustc runtime + resource sweep.
 
 Xu: default and --no-opt. Clang and rustc keep their own optimization levels.
 Go: O0 = -gcflags=all=-N -l; O1=O2=O3 = go build (one binary).
-Swift: O0 = -Onone; O1=O2=O3 = -O (one binary).
 
 Reports best+median wall, median peak RSS, median CPU (user+sys),
 binary size, live RSS curves, and compile wall/RSS of already-built
@@ -15,7 +14,7 @@ Usage:
   python3 scripts/bench_opt_levels.py --lane product --xu ./bin/xu --check
   python3 scripts/bench_opt_levels.py --skip-runtime --save
   python3 scripts/bench_opt_levels.py --benches=loop_sum,array_ops
-  python3 scripts/bench_opt_levels.py --sample-ms=0 --no-rustc --no-swiftc
+  python3 scripts/bench_opt_levels.py --sample-ms=0 --no-rustc
 
 The default compiler is the hosted product, resolved by xu_host_seed.sh.
 All Xu compilations use run_product_compiler.sh to isolate imports and caches.
@@ -52,7 +51,6 @@ from bench_crosslang import (  # noqa: E402
     parse_benches,
     pcre2_compile_flags,
     peer_sources,
-    swift_link_flags,
     ver_line,
     xu_src,
 )
@@ -94,8 +92,7 @@ IMPL_XU = "xu"
 IMPL_CLANG = "clang"
 IMPL_GO = "go"
 IMPL_RUSTC = "rustc"
-IMPL_SWIFTC = "swiftc"
-ALIAS_O1 = {IMPL_GO, IMPL_SWIFTC}
+ALIAS_O1 = {IMPL_GO}
 
 
 @dataclass
@@ -263,15 +260,6 @@ def rustc_compile_argv(rustc: str, src: Path, opt: int, out: Path) -> list[str]:
     return [rustc, "-C", f"opt-level={opt}", "-o", str(out), str(src)]
 
 
-def swiftc_compile_argv(swiftc: str, src: Path, opt: int, out: Path) -> list[str]:
-    flag = "-Onone" if opt <= 0 else "-O"
-    # Match the cross-language driver: keep writable module caches beside
-    # the temporary binaries and include shared software AES sources.
-    sources = [str(src), *peer_sources(src.stem, "swift")[1:]]
-    return [swiftc, "-module-cache-path", str(out.parent / "swift-module-cache"),
-            flag, "-o", str(out), *sources, *swift_link_flags()]
-
-
 def ensure_xupath() -> None:
     src = str(ROOT / "src")
     cur = os.environ.get("XUPATH", "")
@@ -420,11 +408,9 @@ def main() -> int:
     ap.add_argument("--clang", default="clang")
     ap.add_argument("--go", default="go")
     ap.add_argument("--rustc", default="rustc")
-    ap.add_argument("--swiftc", default="swiftc")
     ap.add_argument("--no-clang", action="store_true")
     ap.add_argument("--no-go", action="store_true")
     ap.add_argument("--no-rustc", action="store_true")
-    ap.add_argument("--no-swiftc", action="store_true")
     ap.add_argument("--out", help="write report to this path")
     ap.add_argument("--save", action="store_true", help=f"write snapshot to {SNAPSHOT}")
     ap.add_argument(
@@ -470,14 +456,13 @@ def main() -> int:
         raise SystemExit("--compile-iters must be >= 1")
 
     if args.list:
-        print(f"{'bench':<18} {'c':<4} {'go':<4} {'rs':<4} {'swift':<6} face")
+        print(f"{'bench':<18} {'c':<4} {'go':<4} {'rs':<4} face")
         for b in BENCHES:
             print(
                 f"{b.name:<18} "
                 f"{'yes' if 'c' in b.langs else 'no':<4} "
                 f"{'yes' if 'go' in b.langs else 'no':<4} "
                 f"{'yes' if 'rs' in b.langs else 'no':<4} "
-                f"{'yes' if 'swift' in b.langs else 'no':<6} "
                 f"{b.face}"
             )
         return 0
@@ -494,7 +479,6 @@ def main() -> int:
     gate = args.check or args.quick
     if gate:
         args.no_rustc = True
-        args.no_swiftc = True
         args.no_clang = True
         args.no_go = True
         args.no_compile_times = True
@@ -520,7 +504,6 @@ def main() -> int:
     clang_bin = pick(args.no_clang, "clang", args.clang)
     go_bin = pick(args.no_go, "go", args.go)
     rustc_bin = pick(args.no_rustc, "rustc", args.rustc)
-    swiftc_bin = pick(args.no_swiftc, "swiftc", args.swiftc)
 
     tmp = Path(tempfile.mkdtemp(prefix="xu_opt_"))
     # Execute every implementation of a benchmark in the same private
@@ -573,11 +556,6 @@ def main() -> int:
         log(f"# rustc: {ver_line([rustc_bin, '--version'])}")
     else:
         log("# rustc: skipped")
-    if swiftc_bin:
-        log(f"# swiftc: {ver_line([swiftc_bin, '--version'])}")
-        log("# swiftc tiers: O0 = -Onone; O1=O2=O3 = -O")
-    else:
-        log("# swiftc: skipped")
     log(
         f"# run: requested {args.iters} rounds discard-first={disc}; "
         "median peak RSS + CPU(user+sys); binary size; ratios use median"
@@ -590,7 +568,7 @@ def main() -> int:
     else:
         log(
             f"# compile: best+median of {args.compile_iters} discard-first={disc}; "
-            "compiler peak RSS + CPU (wait4 parent; rustc/swiftc children may be undercounted)"
+            "compiler peak RSS + CPU (wait4 parent; rustc children may be undercounted)"
         )
         if sys.platform == "win32":
             log("# Xu compile CPU/RSS: nan = unavailable through the Bash wrapper; wall includes wrapper overhead")
@@ -613,7 +591,6 @@ def main() -> int:
         IMPL_CLANG: {},
         IMPL_GO: {},
         IMPL_RUSTC: {},
-        IMPL_SWIFTC: {},
     }
     impls_order = [IMPL_XU]
     if clang_bin:
@@ -622,8 +599,6 @@ def main() -> int:
         impls_order.append(IMPL_GO)
     if rustc_bin:
         impls_order.append(IMPL_RUSTC)
-    if swiftc_bin:
-        impls_order.append(IMPL_SWIFTC)
 
     curves_by_bench: dict[str, dict[str, tuple]] = {}
     ctable: dict[str, dict[str, dict[int, RunStats]]] = {
@@ -631,7 +606,6 @@ def main() -> int:
         IMPL_CLANG: {},
         IMPL_GO: {},
         IMPL_RUSTC: {},
-        IMPL_SWIFTC: {},
     }
 
     def record_compile(impl: str, bench_name: str, opt: int, st: RunStats) -> None:
@@ -717,7 +691,6 @@ def main() -> int:
         try_lang(IMPL_CLANG, "c", "c", clang_bin, clang_compile_argv, OPTS)
         try_lang(IMPL_GO, "go", "go", go_bin, go_compile_argv, (0, 1))
         try_lang(IMPL_RUSTC, "rs", "rs", rustc_bin, rustc_compile_argv, OPTS)
-        try_lang(IMPL_SWIFTC, "swift", "swift", swiftc_bin, swiftc_compile_argv, (0, 1))
 
         for impl in ALIAS_O1:
             row = ctable[impl].get(bench.name, {})
@@ -883,7 +856,6 @@ def main() -> int:
             (IMPL_CLANG, "clang"),
             (IMPL_GO, "go"),
             (IMPL_RUSTC, "rustc"),
-            (IMPL_SWIFTC, "swiftc"),
         ):
             if impl not in impls_order:
                 continue
@@ -983,7 +955,6 @@ def main() -> int:
             (IMPL_CLANG, "clang"),
             (IMPL_GO, "go"),
             (IMPL_RUSTC, "rustc"),
-            (IMPL_SWIFTC, "swiftc"),
         ):
             if impl not in impls_order:
                 continue

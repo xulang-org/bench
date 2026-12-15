@@ -4,11 +4,11 @@
 
 | 负载 | 分类 | 计算特征 | 主源 | 对照语言 |
 | --- | --- | --- | --- | --- |
-| `des_network_sim` | `control` | 二叉堆事件队列驱动 32 节点二维网格分组交换仿真（65,000 包） | [`des_network_sim.xu`](../des_network_sim.xu) | Go / C / Rust / Swift |
-| `lbm_fluid_2d` | `graphics` | D2Q9 BGK 格子玻尔兹曼流体腔 + 圆柱绕流（64×64 × 140 步） | [`lbm_fluid_2d.xu`](../lbm_fluid_2d.xu) | Go / C / Rust / Swift |
-| `blackscholes_opt` | `ai` | 纯代数多阶 Horner `exp`/`ln` + Abramowitz-Stegun 期权定价（250k） | [`blackscholes_opt.xu`](../blackscholes_opt.xu) | Go / C / Rust / Swift |
-| `mlkem_ntt` | `crypto` | FIPS 203 ML-KEM $\mathbb{Z}_{3329}[X]/(X^{256}+1)$ NTT/INTT 与 $k=3$ 矩阵乘 | [`mlkem_ntt.xu`](../mlkem_ntt.xu) | Go / C / Rust / Swift |
-| `related_post_gen` | `data` | Zipf 标签倒排索引与 Top-5 相关文章共现推荐（4,000 篇） | [`related_post_gen.xu`](../related_post_gen.xu) | Go / C / Rust / Swift |
-| `raft_sim` | `storage` | 5 节点 Raft 选举/日志复制/法定提交 + 周期分区（24,000 ticks） | [`raft_sim.xu`](../raft_sim.xu) | Go / C / Rust / Swift |
+| `des_network_sim` | `control` | 二叉堆事件队列驱动 32 节点二维网格分组交换仿真（65,000 包） | [`des_network_sim.xu`](../des_network_sim.xu) | Go / C / Rust |
+| `lbm_fluid_2d` | `graphics` | D2Q9 BGK 格子玻尔兹曼流体腔 + 圆柱绕流（64×64 × 140 步） | [`lbm_fluid_2d.xu`](../lbm_fluid_2d.xu) | Go / C / Rust |
+| `blackscholes_opt` | `ai` | 纯代数多阶 Horner `exp`/`ln` + Abramowitz-Stegun 期权定价（250k） | [`blackscholes_opt.xu`](../blackscholes_opt.xu) | Go / C / Rust |
+| `mlkem_ntt` | `crypto` | FIPS 203 ML-KEM $\mathbb{Z}_{3329}[X]/(X^{256}+1)$ NTT/INTT 与 $k=3$ 矩阵乘 | [`mlkem_ntt.xu`](../mlkem_ntt.xu) | Go / C / Rust |
+| `related_post_gen` | `data` | Zipf 标签倒排索引与 Top-5 相关文章共现推荐（4,000 篇） | [`related_post_gen.xu`](../related_post_gen.xu) | Go / C / Rust |
+| `raft_sim` | `storage` | 5 节点 Raft 选举/日志复制/法定提交 + 周期分区（24,000 ticks） | [`raft_sim.xu`](../raft_sim.xu) | Go / C / Rust |
 | `onebrc_parallel` | `concurrency` | 1BRC 启发 8-worker `chan` 气象行生成、字节解析与站点聚合（3.14M 行） | [`onebrc_parallel.xu`](../onebrc_parallel.xu) | Go / C / Rust |
 | `resp_kv_concurrent` | `concurrency` | 8-worker 分片 Redis RESP2 协议解析、KV 执行与响应编码（1.31M 次） | [`resp_kv_concurrent.xu`](../resp_kv_concurrent.xu) | Go / C / Rust |

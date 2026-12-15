@@ -32,7 +32,7 @@ class TestRegexpCrosslangBenchmarks(unittest.TestCase):
         self.assertGreaterEqual(len(ast_names), 123)
         self.assertEqual(len(set(ast_names)), len(ast_names))
 
-        expected_langs = suite.CORE if sys.platform == "darwin" else ("go", "c", "rs")
+        expected_langs = suite.CORE
         self.assertEqual(suite.STDLIB_REGEX, expected_langs)
 
         cargo_dir = ROOT / "tests" / "bench" / "cross" / "cargo_regex"
@@ -48,7 +48,7 @@ class TestRegexpCrosslangBenchmarks(unittest.TestCase):
             self.assertNotIn(b"\r", golden_bytes)
             self.assertEqual(golden_bytes.decode("ascii"), suite.BY_NAME[name].expect)
             self.assertTrue((ROOT / "tests" / "bench" / f"{name}.xu").is_file())
-            for ext in ("go", "c", "rs", "swift"):
+            for ext in ("go", "c", "rs"):
                 self.assertTrue((ROOT / "tests" / "bench" / "cross" / f"{name}.{ext}").is_file())
 
     def test_regexp_log_ops_oracle(self) -> None:

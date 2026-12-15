@@ -1,6 +1,6 @@
 # Storage, Databases & Search Suite (Batch E)
 
-Self-contained deterministic benchmarks covering storage engines, full-text information retrieval, analytical SQL query execution, distributed cluster routing, and durable binary write-ahead log recovery. All 6 workloads provide five-language ports (`Xu`, `Go`, `C`, `Rust`, `Swift`) with LF-normalized deterministic stdout goldens.
+Self-contained deterministic benchmarks covering storage engines, full-text information retrieval, analytical SQL query execution, distributed cluster routing, and durable binary write-ahead log recovery. All 6 workloads provide four-language ports (`Xu`, `Go`, `C`, `Rust`) with LF-normalized deterministic stdout goldens.
 
 | Benchmark | Domain / Algorithm | Scale | Golden |
 |---|---|---|---|

@@ -1,7 +1,7 @@
 # PLB2 基准题接入
 
 参考来源：[attractivechaos/plb2](https://github.com/attractivechaos/plb2)（CC0 1.0 Public Domain）。
-本目录记录该批 3 项跨语言移植负载的算法来源与确定性校验口径，每题均提供 Xu / Go / C / Rust / Swift 五语言同算法实现。
+本目录记录该批 3 项跨语言移植负载的算法来源与确定性校验口径，每题均提供 Xu / Go / C / Rust 四语言同算法实现。
 
 | 注册名 | 上游原型 | 度量面 | 规模与校验方式 |
 |---|---|---|---|

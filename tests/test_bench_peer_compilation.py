@@ -5,7 +5,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import bench_crosslang as crosslang
@@ -28,14 +27,6 @@ class PeerCompilationTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("go"), "Go reference compiler unavailable")
     def test_go_aes_compiles_with_shared_software_kernel(self):
         self.compile_and_run("go", "go", "aes128_key_setup", levels.go_compile_argv)
-
-    @unittest.skipUnless(shutil.which("swiftc"), "Swift reference compiler unavailable")
-    def test_swift_compiles_using_temporary_module_cache(self):
-        self.compile_and_run("swiftc", "swift", "startup", levels.swiftc_compile_argv)
-
-    @unittest.skipUnless(shutil.which("swiftc"), "Swift reference compiler unavailable")
-    def test_swift_aes_compiles_with_shared_software_kernel(self):
-        self.compile_and_run("swiftc", "swift", "aes128_key_setup", levels.swiftc_compile_argv)
 
     @unittest.skipUnless(
         shutil.which("clang") and crosslang.pcre2_compile_flags() is not None,
@@ -63,17 +54,6 @@ class PeerCompilationTests(unittest.TestCase):
             self.assertEqual(sample.returncode, 0, sample.stderr)
             expected = next(b.expect for b in BENCHES if b.name == "startup")
             self.assertEqual(sample.stdout, expected)
-
-    def test_swift_link_flags_match_platform(self):
-        with mock.patch.object(crosslang.sys, "platform", "linux"):
-            self.assertEqual(crosslang.swift_link_flags(), ["-Xlinker", "-lm"])
-            argv = levels.swiftc_compile_argv("swiftc", cross_src("startup", "swift"), 1, Path("/tmp/out"))
-            self.assertEqual(argv[-2:], ["-Xlinker", "-lm"])
-        for plat in ("darwin", "win32"):
-            with mock.patch.object(crosslang.sys, "platform", plat):
-                self.assertEqual(crosslang.swift_link_flags(), [])
-                argv = levels.swiftc_compile_argv("swiftc", cross_src("startup", "swift"), 1, Path("/tmp/out"))
-                self.assertNotIn("-lm", argv)
 
 
 if __name__ == "__main__":
