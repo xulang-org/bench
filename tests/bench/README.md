@@ -11,8 +11,8 @@
 | 负载 | 度量面 | Xu | 对照 |
 |---|---|---|---|
 | `startup` | 进程启动 + 空 `main` | `startup.xu` | Go / C / Rust |
-| `loop_sum` | 整数循环（运行时参数上界防折叠） | `loop_sum.xu` | Go / C / Rust / Zig |
-| `fib` | 递归调用 `fib(34)`（双基线分支+运行时上界防折叠） | `fib.xu` | 同上 + Zig |
+| `loop_sum` | 整数循环（运行时参数上界防折叠） | `loop_sum.xu` | Go / C / Rust |
+| `fib` | 递归调用 `fib(34)`（双基线分支+运行时上界防折叠） | `fib.xu` | 同上 |
 | `nested_loop` | 嵌套循环 | `nested_loop.xu` | 同上 |
 | `method_sum` | 结构体方法（运行时参数上界防折叠） | `method_sum.xu` | 同上 |
 | `f64_sum` | f64 算术 | `f64_sum.xu` | 同上 |
@@ -117,14 +117,14 @@
 | `raft_sim` | 5 节点 Raft 分布式共识选举、日志复制与分区仿真（24,000 ticks） | `raft_sim.xu` | Go / C / Rust |
 | `onebrc_parallel` | 1BRC 启发 8-worker 并发气象 CSV 行生成、解析与聚合（314 万行） | `onebrc_parallel.xu` | Go / C / Rust |
 | `resp_kv_concurrent` | 8-worker 并发 Redis RESP2 协议解析、KV 执行与响应编码（131 万次） | `resp_kv_concurrent.xu` | Go / C / Rust |
-| `polybench_cholesky` | [Batch L](modern_sys/README.md) PolyBench 160 阶 SPD 矩阵 Cholesky 分解与求解（30 轮） | `polybench_cholesky.xu` | Go / C / Rust / Zig |
-| `polybench_fdtd_2d` | [Batch L](modern_sys/README.md) PolyBench 128×128 二维 Maxwell FDTD 电磁波差分（180 步） | `polybench_fdtd_2d.xu` | Go / C / Rust / Zig |
-| `blake3_merkle` | [Batch L](modern_sys/README.md) BLAKE3 1 KiB 分块压缩与二叉 Merkle 树哈希（60 轮 × 32 KiB） | `blake3_merkle.xu` | Go / C / Rust / Zig |
-| `rans_entropy_codec` | [Batch L](modern_sys/README.md) 32 位查表式 rANS 熵编码与无损解码（20 轮 × 64K 符号） | `rans_entropy_codec.xu` | Go / C / Rust / Zig |
-| `wasm_stack_vm` | [Batch L](modern_sys/README.md) WebAssembly 结构化栈字节码虚拟机（约 548 万步） | `wasm_stack_vm.xu` | Go / C / Rust / Zig |
-| `roaring_bitmap_ops` | [Batch L](modern_sys/README.md) Roaring 混合 Array/Bitmap 位图集合代数与 `rank(x)`（600 次） | `roaring_bitmap_ops.xu` | Go / C / Rust / Zig |
-| `dinic_maxflow` | [Batch L](modern_sys/README.md) Dinic 阻塞流最大流求解器（64 图 × 512 点） | `dinic_maxflow.xu` | Go / C / Rust / Zig |
-| `bvh_ray_mesh` | [Batch L](modern_sys/README.md) 3D BVH 包围盒树构建与 Möller-Trumbore 光线求交（1536 面 / 4 万射线） | `bvh_ray_mesh.xu` | Go / C / Rust / Zig |
+| `polybench_cholesky` | [Batch L](modern_sys/README.md) PolyBench 160 阶 SPD 矩阵 Cholesky 分解与求解（30 轮） | `polybench_cholesky.xu` | Go / C / Rust |
+| `polybench_fdtd_2d` | [Batch L](modern_sys/README.md) PolyBench 128×128 二维 Maxwell FDTD 电磁波差分（180 步） | `polybench_fdtd_2d.xu` | Go / C / Rust |
+| `blake3_merkle` | [Batch L](modern_sys/README.md) BLAKE3 1 KiB 分块压缩与二叉 Merkle 树哈希（60 轮 × 32 KiB） | `blake3_merkle.xu` | Go / C / Rust |
+| `rans_entropy_codec` | [Batch L](modern_sys/README.md) 32 位查表式 rANS 熵编码与无损解码（20 轮 × 64K 符号） | `rans_entropy_codec.xu` | Go / C / Rust |
+| `wasm_stack_vm` | [Batch L](modern_sys/README.md) WebAssembly 结构化栈字节码虚拟机（约 548 万步） | `wasm_stack_vm.xu` | Go / C / Rust |
+| `roaring_bitmap_ops` | [Batch L](modern_sys/README.md) Roaring 混合 Array/Bitmap 位图集合代数与 `rank(x)`（600 次） | `roaring_bitmap_ops.xu` | Go / C / Rust |
+| `dinic_maxflow` | [Batch L](modern_sys/README.md) Dinic 阻塞流最大流求解器（64 图 × 512 点） | `dinic_maxflow.xu` | Go / C / Rust |
+| `bvh_ray_mesh` | [Batch L](modern_sys/README.md) 3D BVH 包围盒树构建与 Möller-Trumbore 光线求交（1536 面 / 4 万射线） | `bvh_ray_mesh.xu` | Go / C / Rust |
 
 规则：同算法直译，`int` = i64，计数用 `while`，stdout checksum 必须逐字节一致。不是各语言最快写法（Go 不用 `for range` 特化、C 不做手写 SIMD）。跨语言 AES 9 题统一采用纯软件字节查表内核，`#crypto/aes` 硬件加速基准单独置于 `tests/bench/stdlib/crypto_aes_hw.xu`；`fib`、`loop_sum`、`method_sum` 通过运行时参数上界防止折叠重写；并发负载显式标注协作式微协程与 OS 线程模型差异。跨语言测量方法见[根 README](../../README.md#测量口径与公平性分组)：整程序 wall、best+median、峰值 RSS + CPU(user+sys)、可选 `--discard-first`。结果仅覆盖这些负载与所测环境。
 

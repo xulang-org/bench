@@ -25,12 +25,12 @@ def test_compare_runs_flags_multi_platform_regression_and_uses_shared_peers(tmp_
             "linux-x64": [
                 {"name": "loop_x", "category": "control", "xu_wall_ms": 10.0, "c_wall_ms": 10.0},
                 {"name": "single_plat_jitter", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0},
-                {"name": "new_zig_only", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0},
+                {"name": "new_rust_only", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0},
             ],
             "linux-arm64": [
                 {"name": "loop_x", "category": "control", "xu_wall_ms": 10.0, "c_wall_ms": 10.0},
                 {"name": "single_plat_jitter", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0},
-                {"name": "new_zig_only", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0},
+                {"name": "new_rust_only", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0},
             ],
         },
     )
@@ -40,13 +40,13 @@ def test_compare_runs_flags_multi_platform_regression_and_uses_shared_peers(tmp_
             "linux-x64": [
                 {"name": "loop_x", "category": "control", "xu_wall_ms": 13.0, "c_wall_ms": 10.0},
                 {"name": "single_plat_jitter", "category": "algo", "xu_wall_ms": 15.0, "c_wall_ms": 10.0},
-                # zig was added in new_dir only; must still compare against shared C peer (10.0)
-                {"name": "new_zig_only", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0, "zig_wall_ms": 5.0},
+                # rust was added in new_dir only; must still compare against shared C peer (10.0)
+                {"name": "new_rust_only", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0, "rust_wall_ms": 5.0},
             ],
             "linux-arm64": [
                 {"name": "loop_x", "category": "control", "xu_wall_ms": 12.5, "c_wall_ms": 10.0},
                 {"name": "single_plat_jitter", "category": "algo", "xu_wall_ms": 10.5, "c_wall_ms": 10.0},
-                {"name": "new_zig_only", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0, "zig_wall_ms": 5.0},
+                {"name": "new_rust_only", "category": "algo", "xu_wall_ms": 10.0, "c_wall_ms": 10.0, "rust_wall_ms": 5.0},
             ],
         },
     )

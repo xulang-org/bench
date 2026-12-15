@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Language-capability efficiency suite: Xu vs Go / C / Rust / Zig.
+"""Language-capability efficiency suite: Xu vs Go / C / Rust.
 
 Same algorithm, same integer width (i64), while-counted loops, locked stdout.
 Not SPECcpu. Ports live in tests/bench/cross/; Xu sources in tests/bench/*.xu.
@@ -94,10 +94,6 @@ RUST_LEVELS = (
     (2, "rustc -O2", ["-C", "opt-level=2"], "o2"),
     (3, "rustc -O3", ["-C", "opt-level=3"], "o3"),
 )
-ZIG_LEVELS = (
-    (1, "zig -OReleaseSafe", ["-OReleaseSafe"], "safe"),
-    (2, "zig -OReleaseFast", ["-OReleaseFast"], "fast"),
-)
 XU_BASE = "Xu"
 
 
@@ -110,28 +106,6 @@ def c_profiles(compiler: str) -> tuple:
 def c_link_flags() -> list[str]:
     """Link libm and pthreads on POSIX platforms for C math and concurrency workloads."""
     return ["-lm", "-pthread"] if sys.platform != "win32" else []
-
-
-def zig_compile_argv(
-    zig_bin: str,
-    src: Path,
-    flags: list[str],
-    out: Path,
-    *,
-    cache_dir: Path,
-) -> list[str]:
-    """Compile a native Zig benchmark executable with isolated cache directories."""
-    return [
-        zig_bin,
-        "build-exe",
-        *flags,
-        "--cache-dir",
-        str(cache_dir / "local"),
-        "--global-cache-dir",
-        str(cache_dir / "global"),
-        f"-femit-bin={out}",
-        str(src),
-    ]
 
 
 PCRE2_BENCHES = frozenset({"regexp_log_ops", "regexp_search_cap"})
@@ -287,7 +261,6 @@ class Bench:
 
 
 CORE = ("go", "c", "rs")
-CORE_ZIG = ("go", "c", "rs", "zig")
 APPLE_CRYPTO = CORE
 STDLIB_REGEX = CORE
 
@@ -471,15 +444,15 @@ BENCHES: list[Bench] = [
     Bench("raft_sim", "13915\n251318448\n", "5节点 Raft 一致性选举/复制/法定提交与周期分区仿真(24000 ticks)", CORE),
     Bench("onebrc_parallel", "3145728\n516057439\n", "1BRC 启发 8-worker 并发气象行解析与站点聚合(64分片/314万行)", ("go", "c", "rs")),
     Bench("resp_kv_concurrent", "1310720\n319053305\n", "8-worker 并发 Redis RESP2 协议解析、KV 执行与响应序列化(131万次)", ("go", "c", "rs")),
-    # Batch L: PolyBench, BLAKE3, rANS, Wasm VM, Roaring Bitmaps, Dinic Max-Flow & 3D BVH (6 languages incl. native Zig)
-    Bench("polybench_cholesky", "1584056\n662382\n", "PolyBench: 160阶 SPD 矩阵 Cholesky 分解与前后代三角求解(30轮)", CORE_ZIG),
-    Bench("polybench_fdtd_2d", "1320097\n1455868\n", "PolyBench: 128×128 二维 Maxwell FDTD 电磁波耦合差分模板(180步)", CORE_ZIG),
-    Bench("blake3_merkle", "1920\n8a4483cf130be072ff19f37abf6c1a68c8f38a8ef93f2b376bad743685f1ab7b\n", "BLAKE3 1KiB 分块压缩与二叉 Merkle 树哈希(60轮×32KiB)", CORE_ZIG),
-    Bench("rans_entropy_codec", "903770\n369438019\n", "32位查表式 rANS 非对称数字系统熵编码与无损解码(20轮×64K符号)", CORE_ZIG),
-    Bench("wasm_stack_vm", "5481788\n993054972\n", "WebAssembly 结构化栈字节码虚拟机(函数帧/分支/线性内存, ~548万步)", CORE_ZIG),
-    Bench("roaring_bitmap_ops", "10510971\n962727049\n", "Roaring 混合 Array/Bitmap 压缩位图集合代数与 rank 查询(600次)", CORE_ZIG),
-    Bench("dinic_maxflow", "469628\n547016863\n", "Dinic 阻塞流最大流求解器(BFS层次图+DFS当前弧, 64图×512点)", CORE_ZIG),
-    Bench("bvh_ray_mesh", "26146\n173202367\n", "3D BVH 包围盒树构建与 Möller-Trumbore 光线三角形网格求交(1536面/4万射线)", CORE_ZIG),
+    # Batch L: PolyBench, BLAKE3, rANS, Wasm VM, Roaring Bitmaps, Dinic Max-Flow & 3D BVH (Xu / Go / C / Rust)
+    Bench("polybench_cholesky", "1584056\n662382\n", "PolyBench: 160阶 SPD 矩阵 Cholesky 分解与前后代三角求解(30轮)", CORE),
+    Bench("polybench_fdtd_2d", "1320097\n1455868\n", "PolyBench: 128×128 二维 Maxwell FDTD 电磁波耦合差分模板(180步)", CORE),
+    Bench("blake3_merkle", "1920\n8a4483cf130be072ff19f37abf6c1a68c8f38a8ef93f2b376bad743685f1ab7b\n", "BLAKE3 1KiB 分块压缩与二叉 Merkle 树哈希(60轮×32KiB)", CORE),
+    Bench("rans_entropy_codec", "903770\n369438019\n", "32位查表式 rANS 非对称数字系统熵编码与无损解码(20轮×64K符号)", CORE),
+    Bench("wasm_stack_vm", "5481788\n993054972\n", "WebAssembly 结构化栈字节码虚拟机(函数帧/分支/线性内存, ~548万步)", CORE),
+    Bench("roaring_bitmap_ops", "10510971\n962727049\n", "Roaring 混合 Array/Bitmap 压缩位图集合代数与 rank 查询(600次)", CORE),
+    Bench("dinic_maxflow", "469628\n547016863\n", "Dinic 阻塞流最大流求解器(BFS层次图+DFS当前弧, 64图×512点)", CORE),
+    Bench("bvh_ray_mesh", "26146\n173202367\n", "3D BVH 包围盒树构建与 Möller-Trumbore 光线三角形网格求交(1536面/4万射线)", CORE),
 ]
 
 BY_NAME = {b.name: b for b in BENCHES}
@@ -1233,7 +1206,6 @@ def main():
         "go": which("go"),
         "cc": which(c_name),
         "rustc": which("rustc"),
-        "zig": which("zig"),
     }
     if tools["go"]:
         log(f"# go: {ver_line(['go', 'version'])}")
@@ -1241,8 +1213,6 @@ def main():
         log(f"# {c_name}: {ver_line([c_name, '--version'])}")
     if tools["rustc"]:
         log(f"# rustc: {ver_line(['rustc', '--version'])}")
-    if tools["zig"]:
-        log(f"# zig: {ver_line(['zig', 'version'])}")
     log("")
 
     jobs: list[tuple[str, str, list[str], Path]] = []
@@ -1312,25 +1282,6 @@ def main():
                         cmd = ["rustc", *flags, "-o", str(out), str(src)]
                     if cmd is not None:
                         add(label, bench.name, cmd, out)
-        zig_src = cross_src(bench.name, "zig")
-        if ("zig" in langs or zig_src.is_file()) and tools["zig"] and not cross_arch:
-            zig_cache = tmp / "zig_cache"
-            if args.full or (want_debug_peers and bench.xu_opt_matrix):
-                out0 = tmp / f"zig_{bench.name}_debug{ext}"
-                add(
-                    "zig -ODebug",
-                    bench.name,
-                    zig_compile_argv(tools["zig"], zig_src, ["-ODebug"], out0, cache_dir=zig_cache),
-                    out0,
-                )
-            for _level, label, flags, tag in ZIG_LEVELS:
-                outz = tmp / f"zig_{bench.name}_{tag}{ext}"
-                add(
-                    label,
-                    bench.name,
-                    zig_compile_argv(tools["zig"], zig_src, flags, outz, cache_dir=zig_cache),
-                    outz,
-                )
 
     log("## runtime + resources + binary size")
     log(
@@ -1519,24 +1470,6 @@ def main():
                             cmd_rs = ["rustc", *flags, "-o", str(ct_out), str(src_rs)]
                         if cmd_rs is not None:
                             compile_jobs.append((label, bench.name, cmd_rs, None))
-            zig_src = cross_src(bench.name, "zig")
-            if ("zig" in bench.langs or zig_src.is_file()) and tools["zig"] and not cross_arch:
-                zig_ct_cache = tmp / "zig_ct_cache"
-                for _level, label, flags, tag in ZIG_LEVELS:
-                    compile_jobs.append(
-                        (
-                            label,
-                            bench.name,
-                            zig_compile_argv(
-                                tools["zig"],
-                                zig_src,
-                                flags,
-                                tmp / f"ct_zig_{bench.name}_{tag}{ext}",
-                                cache_dir=zig_ct_cache,
-                            ),
-                            None,
-                        )
-                    )
         for name, bench, cmd, job_env in compile_jobs:
             try:
                 ms = best_compile(cmd, COMPILE_ITERS, env=job_env) * 1000
@@ -1552,8 +1485,6 @@ def main():
         "rustc -O1",
         "rustc -O2",
         "rustc -O3",
-        "zig -OReleaseSafe",
-        "zig -OReleaseFast",
     )
 
     def size_rows(bench_name: str) -> list[tuple[str, int]]:
@@ -1582,7 +1513,7 @@ def main():
     log("")
     log(
         "## binary size summary  "
-        "(default Xu, C and Rust O1–O3, Go and Zig, KiB, not stripped)"
+        "(default Xu, C and Rust O1–O3, Go, KiB, not stripped)"
     )
     col_widths = [max(12, len(p) + 2) for p in SIZE_PEERS]
     hdr = f"{'bench':<20}" + "".join(f"{p:>{w}}" for p, w in zip(SIZE_PEERS, col_widths))

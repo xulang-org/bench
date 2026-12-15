@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import sys
 
-NATIVE_KEYS = ("c_wall_ms", "rust_wall_ms", "zig_wall_ms")
+NATIVE_KEYS = ("c_wall_ms", "rust_wall_ms")
 REPORT_PATTERN = re.compile(r"^benchmark-reports-([a-z0-9_-]+)$")
 
 

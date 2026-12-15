@@ -1,4 +1,4 @@
-"""Independent goldens, FP rounding margins, Zig peer wiring, and registry checks for Batch L."""
+"""Independent goldens, FP rounding margins, and registry checks for Batch L."""
 from __future__ import annotations
 
 import ast
@@ -18,31 +18,18 @@ GOLDEN = ROOT / "tests" / "bench" / "golden"
 MOD = 1_000_000_007
 
 BATCH_L_SPECS: dict[str, tuple[tuple[str, ...], str]] = {
-    "polybench_cholesky": (suite.CORE_ZIG, "algo"),
-    "polybench_fdtd_2d": (suite.CORE_ZIG, "graphics"),
-    "blake3_merkle": (suite.CORE_ZIG, "crypto"),
-    "rans_entropy_codec": (suite.CORE_ZIG, "systems"),
-    "wasm_stack_vm": (suite.CORE_ZIG, "control"),
-    "roaring_bitmap_ops": (suite.CORE_ZIG, "storage"),
-    "dinic_maxflow": (suite.CORE_ZIG, "algo"),
-    "bvh_ray_mesh": (suite.CORE_ZIG, "graphics"),
+    "polybench_cholesky": (suite.CORE, "algo"),
+    "polybench_fdtd_2d": (suite.CORE, "graphics"),
+    "blake3_merkle": (suite.CORE, "crypto"),
+    "rans_entropy_codec": (suite.CORE, "systems"),
+    "wasm_stack_vm": (suite.CORE, "control"),
+    "roaring_bitmap_ops": (suite.CORE, "storage"),
+    "dinic_maxflow": (suite.CORE, "algo"),
+    "bvh_ray_mesh": (suite.CORE, "graphics"),
 }
 
-STARTER_ZIG_BENCHES = (
-    "startup",
-    "loop_sum",
-    "fib",
-    "matmul",
-    "sieve_primes",
-    "sort_lcg",
-    "map_ops",
-    "plb2_nqueen",
-    "scimark_fft",
-    "awfy_richards",
-)
 
-
-class TestBatchLRegistryAndZig(unittest.TestCase):
+class TestBatchLRegistry(unittest.TestCase):
     def test_registry_files_and_goldens(self) -> None:
         source = (ROOT / "scripts" / "bench_crosslang.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
@@ -59,7 +46,6 @@ class TestBatchLRegistryAndZig(unittest.TestCase):
             self.assertRegex(name, name_re)
 
         self.assertEqual(suite.CORE, ("go", "c", "rs"))
-        self.assertEqual(suite.CORE_ZIG, ("go", "c", "rs", "zig"))
 
         for name, (langs, cat) in BATCH_L_SPECS.items():
             self.assertIn(name, suite.BY_NAME)
@@ -76,44 +62,6 @@ class TestBatchLRegistryAndZig(unittest.TestCase):
                     (ROOT / "tests" / "bench" / "cross" / f"{name}.{ext}").is_file(),
                     f"missing {name}.{ext}",
                 )
-
-    def test_starter_zig_ports_exist(self) -> None:
-        for name in STARTER_ZIG_BENCHES:
-            self.assertIn(name, suite.BY_NAME)
-            zig_path = ROOT / "tests" / "bench" / "cross" / f"{name}.zig"
-            self.assertTrue(zig_path.is_file(), f"missing starter zig port: {zig_path}")
-            self.assertTrue(suite.cross_src(name, "zig").is_file())
-
-    def test_zig_compile_argv_uses_isolated_caches(self) -> None:
-        src = suite.cross_src("startup", "zig")
-        out = Path("/tmp/startup-zig-test")
-        cache = Path("/tmp/zig-cache-test")
-        argv = suite.zig_compile_argv("zig", src, ["-OReleaseFast"], out, cache_dir=cache)
-        self.assertEqual(argv[0], "zig")
-        self.assertEqual(argv[1], "build-exe")
-        self.assertIn("-OReleaseFast", argv)
-        self.assertIn("--cache-dir", argv)
-        self.assertIn("--global-cache-dir", argv)
-        self.assertIn(f"-femit-bin={out}", argv)
-
-    def test_format_summary_extracts_zig_fields(self) -> None:
-        sample = """
-# zig: 0.17.1
-# benches: blake3_merkle
-# result: {"impl": "Xu", "bench": "blake3_merkle", "status": "ok", "wall_ms": 10.0, "best_ms": 9.5, "rss_mib": 1.6, "cpu_ms": 8.0, "bytes": 49970, "text_bytes": 12000}
-# result: {"impl": "clang -O3", "bench": "blake3_merkle", "status": "ok", "wall_ms": 5.0, "best_ms": 4.8, "rss_mib": 1.6, "cpu_ms": 4.0, "bytes": 33744, "text_bytes": 4000}
-# result: {"impl": "zig -OReleaseSafe", "bench": "blake3_merkle", "status": "ok", "wall_ms": 5.5, "best_ms": 5.1, "rss_mib": 1.9, "cpu_ms": 4.5, "bytes": 528520, "text_bytes": 80000}
-# result: {"impl": "zig -OReleaseFast", "bench": "blake3_merkle", "status": "ok", "wall_ms": 4.0, "best_ms": 3.8, "rss_mib": 1.8, "cpu_ms": 3.5, "bytes": 396888, "text_bytes": 60000}
-"""
-        toolchains = summary.parse_toolchains(sample)
-        self.assertEqual(toolchains.get("zig"), "0.17.1")
-        parsed = summary.parse_crosslang_txt(sample)
-        payload = summary.build_benchmark_payload(parsed)
-        row = payload["benches"][0]
-        self.assertAlmostEqual(row["zig_wall_ms"], 4.0)
-        self.assertAlmostEqual(row["ratio_vs_zig"], 2.5)
-        self.assertEqual(row["implementations"]["zig -OReleaseFast"]["bytes"], 396888)
-        self.assertEqual(row["implementations"]["zig -OReleaseSafe"]["bytes"], 528520)
 
 
 class TestBatchLOracles(unittest.TestCase):

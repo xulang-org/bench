@@ -44,9 +44,6 @@ class FairnessContractTests(unittest.TestCase):
         fib_xu = (ROOT / "tests" / "bench" / "fib.xu").read_text(encoding="utf-8")
         self.assertIn("if n == 0", fib_xu)
         self.assertIn("if n == 1", fib_xu)
-        for name in ("fib", "loop_sum"):
-            zig_text = (ROOT / "tests" / "bench" / "cross" / f"{name}.zig").read_text(encoding="utf-8")
-            self.assertIn("std.process.Args.Iterator.initAllocator", zig_text, name)
 
     def test_fib_description_matches_fib34_input(self) -> None:
         zh, en, cat = summary.BENCH_DESCRIPTIONS["fib"]
