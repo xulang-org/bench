@@ -39,6 +39,29 @@ def product_compile_argv(compiler: Path, *arguments: str,
     return command
 
 
+def product_compile_env(
+    cache_dir: Path,
+    home_dir: Path,
+    *,
+    root: Path = ROOT,
+    base_env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build a hermetic environment matching run_product_compiler.sh without shell wrapper overhead."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    home_dir.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ if base_env is None else base_env)
+    env["LC_ALL"] = "C"
+    env["XUPATH"] = ""
+    env["XU_STDLIB_ROOT"] = (root / "src").resolve().as_posix()
+    env["XU_CACHE"] = cache_dir.resolve().as_posix()
+    home_posix = home_dir.resolve().as_posix()
+    env["HOME"] = home_posix
+    env["USERPROFILE"] = home_posix
+    for key in ("XUOS", "XUARCH", "XU_BOOT_EXTRA", "XU_HEAP_STATS", "XU_SEED", "XU_PRODUCT_XUPATH"):
+        env.pop(key, None)
+    return env
+
+
 def resolve_product_compiler(explicit: str | Path | None = None) -> Path:
     env = os.environ.copy()
     if explicit is not None:

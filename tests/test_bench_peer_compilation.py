@@ -42,19 +42,6 @@ class PeerCompilationTests(unittest.TestCase):
     def test_rust_cargo_regexp_compiles_and_matches_golden(self):
         self.compile_and_run("rustc", "rs", "regexp_log_ops", levels.rustc_compile_argv)
 
-    @unittest.skipUnless(shutil.which("zig"), "Zig reference compiler unavailable")
-    def test_zig_compiles_with_isolated_cache(self):
-        with tempfile.TemporaryDirectory(prefix="xu-peer-zig-test-") as td:
-            out = Path(td) / "startup-zig"
-            cache = Path(td) / "zig-cache"
-            command = crosslang.zig_compile_argv("zig", cross_src("startup", "zig"), ["-OReleaseFast"], out, cache_dir=cache)
-            built = subprocess.run(command, capture_output=True, text=True, timeout=120)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            sample = subprocess.run([str(out)], capture_output=True, text=True, timeout=30)
-            self.assertEqual(sample.returncode, 0, sample.stderr)
-            expected = next(b.expect for b in BENCHES if b.name == "startup")
-            self.assertEqual(sample.stdout, expected)
-
 
 if __name__ == "__main__":
     unittest.main()

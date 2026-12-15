@@ -268,7 +268,7 @@ def _peer_cohort_stats(benches: list[dict], peers: tuple[str, ...]) -> dict[str,
 def compute_cohort_summary(benches: list[dict]) -> dict:
     core_rows = [b for b in benches if b.get("cohort") == "core"]
     conc_rows = [b for b in benches if b.get("cohort") == "concurrency"]
-    all_peers = ("c", "rust", "go", "zig")
+    all_peers = ("c", "rust", "go")
     return {
         "core_single_thread": {
             "count": len(core_rows),
@@ -442,11 +442,11 @@ def parse_crosslang_txt(content: str) -> dict:
 def parse_toolchains(content: str) -> dict:
     """Keep versions from the same raw measurement log, never the import host."""
     versions = {}
-    for name in ("clang", "rustc", "go", "zig"):
+    for name in ("clang", "rustc", "go"):
         match = re.search(r"^# " + name + r": (.+)$", content, re.M)
         if match:
             versions[name] = match.group(1).strip()
-        elif name != "zig":
+        else:
             versions[name] = None
     return versions
 
@@ -464,16 +464,9 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
                        and implementations[name]["wall_ms"] > 0]
             return min(choices, key=lambda impl: impl["wall_ms"]) if choices else None
 
-        def select_best_zig():
-            choices = [implementations[label] for label in ("zig -OReleaseSafe", "zig -OReleaseFast")
-                       if label in implementations and isinstance(implementations[label].get("wall_ms"), (int, float))
-                       and implementations[label]["wall_ms"] > 0]
-            return min(choices, key=lambda impl: impl["wall_ms"]) if choices else None
-
         c_opt = select_best_opt("clang")
         rust_opt = select_best_opt("rustc")
         go_opt = implementations.get("go build")
-        zig_opt = select_best_zig()
 
         desc_zh, desc_en, category = BENCH_DESCRIPTIONS.get(name, (name, name, "algo"))
 
@@ -499,11 +492,9 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
             "c_wall_ms": c_opt["wall_ms"] if c_opt else None,
             "rust_wall_ms": rust_opt["wall_ms"] if rust_opt else None,
             "go_wall_ms": go_opt.get("wall_ms") if go_opt else None,
-            "zig_wall_ms": zig_opt.get("wall_ms") if zig_opt else None,
             "ratio_vs_c": calc_ratio(c_opt),
             "ratio_vs_rust": calc_ratio(rust_opt),
             "ratio_vs_go": calc_ratio(go_opt),
-            "ratio_vs_zig": calc_ratio(zig_opt),
             "implementations": implementations,
         }
         if name in AES_SOFTWARE_BENCHES:
@@ -512,22 +503,28 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
             entry["concurrency_models"] = CONCURRENCY_MODELS[name]
         benches.append(entry)
 
+    meta_obj = {
+        "date": meta.get("date", date.today().isoformat()),
+        "os": meta.get("os", "Linux / macOS"),
+        "arch": meta.get("arch", "arm64 / x64"),
+        "platform_id": meta.get("platform_id", "default"),
+        "platform_name": meta.get("platform_name", f"{meta.get('os')} ({meta.get('arch')})"),
+        "xu_version": meta.get("xu_version", "0.8.8"),
+        "suite_fairness_version": SUITE_FAIRNESS_VERSION,
+        "total_benches": len(benches),
+        "xu_failed_benches": sum(b['xu_status'] != 'ok' for b in benches),
+        "rss_method": meta.get("rss_method", "unrecorded"),
+        "toolchains": meta.get("toolchains", {}),
+        "summary": compute_cohort_summary(benches),
+        "methodology": "Whole-program wall time, 7 iterations median; Linux RSS from separate post-exec tracing, macOS wait4, Windows peak working set; verified stdout",
+    }
+    if meta.get("host") is not None:
+        meta_obj["host"] = meta["host"]
+    if meta.get("hosts") is not None:
+        meta_obj["hosts"] = meta["hosts"]
+
     return {
-        "metadata": {
-            "date": meta.get("date", date.today().isoformat()),
-            "os": meta.get("os", "Linux / macOS"),
-            "arch": meta.get("arch", "arm64 / x64"),
-            "platform_id": meta.get("platform_id", "default"),
-            "platform_name": meta.get("platform_name", f"{meta.get('os')} ({meta.get('arch')})"),
-            "xu_version": meta.get("xu_version", "0.8.8"),
-            "suite_fairness_version": SUITE_FAIRNESS_VERSION,
-            "total_benches": len(benches),
-            "xu_failed_benches": sum(b['xu_status'] != 'ok' for b in benches),
-            "rss_method": meta.get("rss_method", "unrecorded"),
-            "toolchains": meta.get("toolchains", {}),
-            "summary": compute_cohort_summary(benches),
-            "methodology": "Whole-program wall time, 7 iterations median; Linux RSS from separate post-exec tracing, macOS wait4, Windows peak working set; verified stdout",
-        },
+        "metadata": meta_obj,
         "categories": {k: {"zh": v[0], "en": v[1]} for k, v in CATEGORY_NAMES.items()},
         "benches": benches,
     }
@@ -543,13 +540,13 @@ def generate_markdown_summary(payload: dict) -> str:
         f"- **运行平台 / 架构**: `{platform_label}`",
         f"- **编译器版本**: `Xu v{meta['xu_version']}`",
         f"- **测试负载数量**: `{meta['total_benches']}` 项算法与业务场景",
-        f"- **对比语言**: `C (Clang best O1–O3)`, `Rust (rustc best O1–O3)`, `Zig (best ReleaseSafe/ReleaseFast)`, `Go (go build)`",
+        f"- **对比语言**: `C (Clang best O1–O3)`, `Rust (rustc best O1–O3)`, `Go (go build)`",
         f"- **评测准则**: `{meta['methodology']}`",
         "",
         "### 📐 统计口径汇总 (Cohort Summary)",
         "",
-        "| 统计口径 | 负载数 | vs C 最佳 | vs Rust 最佳 | vs Go | vs Zig 最佳 | 说明 |",
-        "|---|---:|---:|---:|---:|---:|---|",
+        "| 统计口径 | 负载数 | vs C 最佳 | vs Rust 最佳 | vs Go | 说明 |",
+        "|---|---:|---:|---:|---:|---|",
     ]
     cohort_rows = [
         ("单线程同构核心 (`Core`)", "core_single_thread", "剔除并发、微基准启动/折叠项及标准库哈希链"),
@@ -568,19 +565,19 @@ def generate_markdown_summary(payload: dict) -> str:
         lines.append(
             f"| {label} | {bucket.get('count', 0)} | "
             f"{_fmt_cohort_cell(peers.get('c'))} | {_fmt_cohort_cell(peers.get('rust'))} | "
-            f"{_fmt_cohort_cell(peers.get('go'))} | {_fmt_cohort_cell(peers.get('zig'))} | {note} |"
+            f"{_fmt_cohort_cell(peers.get('go'))} | {note} |"
         )
     lines.extend([
         "",
         "### 🌟 核心特性与资源开销总览",
         "",
-        "| 特性 / 负载 | Xu | Go | C 最佳 (O1–O3) | Rust 最佳 (O1–O3) | Zig 最佳 | 表现分析 |",
-        "|---|---:|---:|---:|---:|---:|---|",
+        "| 特性 / 负载 | Xu | Go | C 最佳 (O1–O3) | Rust 最佳 (O1–O3) | 表现分析 |",
+        "|---|---:|---:|---:|---:|---|",
     ])
 
     versions = meta.get("toolchains", {})
     lines[8:8] = [f"- **{name}**: `{versions.get(name) or 'not available in this run'}`"
-                  for name in ("clang", "rustc", "go", "zig")]
+                  for name in ("clang", "rustc", "go")]
     key_benches = [
         "startup", "chan_ping", "loop_sum", "matmul", "sroa_vec3", "aes128_encrypt",
         "plb2_nqueen", "scimark_fft", "awfy_richards", "treap_ops",
@@ -592,7 +589,6 @@ def generate_markdown_summary(payload: dict) -> str:
         c_str = f"{item['c_wall_ms']:.1f}ms" if item['c_wall_ms'] else "—"
         rust_str = f"{item['rust_wall_ms']:.1f}ms" if item['rust_wall_ms'] else "—"
         go_str = f"{item['go_wall_ms']:.1f}ms" if item['go_wall_ms'] else "—"
-        zig_str = f"{item['zig_wall_ms']:.1f}ms" if item.get('zig_wall_ms') else "—"
         note = ""
         if item['xu_wall_ms'] is None:
             note = item['xu_status']
@@ -613,14 +609,14 @@ def generate_markdown_summary(payload: dict) -> str:
         elif kb == "treap_ops":
             note = "节点池分裂合并动态树结构"
         xu_str = f"{item['xu_wall_ms']:.2f}ms" if item['xu_wall_ms'] is not None else item['xu_status']
-        lines.append(f"| **{item['desc_zh']}** (`{kb}`) | **{xu_str}** | {go_str} | {c_str} | {rust_str} | {zig_str} | {note} |")
+        lines.append(f"| **{item['desc_zh']}** (`{kb}`) | **{xu_str}** | {go_str} | {c_str} | {rust_str} | {note} |")
 
     lines.extend([
         "",
         "### 📊 全量横向性能对比表 (Wall Time 中位数，ms)",
         "",
-        "| 负载类别 | 负载名称 | Xu (ms) | Go (ms) | C 最佳 (ms) | Rust 最佳 (ms) | Zig 最佳 (ms) | Xu / 最佳对照 |",
-        "|---|---|---:|---:|---:|---:|---:|---:|",
+        "| 负载类别 | 负载名称 | Xu (ms) | Go (ms) | C 最佳 (ms) | Rust 最佳 (ms) | Xu / 最佳对照 |",
+        "|---|---|---:|---:|---:|---:|---:|",
     ])
 
     for b in benches:
@@ -628,11 +624,10 @@ def generate_markdown_summary(payload: dict) -> str:
         c_val = f"{b['c_wall_ms']:.2f}" if b['c_wall_ms'] is not None else "—"
         rust_val = f"{b['rust_wall_ms']:.2f}" if b['rust_wall_ms'] is not None else "—"
         go_val = f"{b['go_wall_ms']:.2f}" if b['go_wall_ms'] is not None else "—"
-        zig_val = f"{b['zig_wall_ms']:.2f}" if b.get('zig_wall_ms') is not None else "—"
         ratio_c = f"{b['ratio_vs_c']}×" if b['ratio_vs_c'] is not None else "—"
         xu_val = f"{b['xu_wall_ms']:.2f}" if b['xu_wall_ms'] is not None else b['xu_status']
         lines.append(
-            f"| {cat_zh} | `{b['name']}`<br><small>{b['desc_zh']}</small> | **{xu_val}** | {go_val} | {c_val} | {rust_val} | {zig_val} | {ratio_c} |"
+            f"| {cat_zh} | `{b['name']}`<br><small>{b['desc_zh']}</small> | **{xu_val}** | {go_val} | {c_val} | {rust_val} | {ratio_c} |"
         )
 
     lines.append("")
@@ -673,10 +668,10 @@ def generate_multi_arch_summary(aggregated: dict) -> str:
 
     # Versions belong to each measured platform, not the aggregation host.
     lines.extend(["", "### 编译工具链版本 / Measured toolchains", "",
-                  "| Platform | Clang | Rust | Go | Zig |", "|---|---|---|---|---|"])
+                  "| Platform | Clang | Rust | Go |", "|---|---|---|---|"])
     for pid, data in platforms.items():
         versions = data.get("metadata", {}).get("toolchains", {})
-        values = [versions.get(name) or "unavailable" for name in ("clang", "rustc", "go", "zig")]
+        values = [versions.get(name) or "unavailable" for name in ("clang", "rustc", "go")]
         lines.append("| " + " | ".join([pid, *values]) + " |")
     lines.append("")
 
@@ -791,6 +786,17 @@ def _canonical_bench_order() -> list[str]:
 def _parse_rss_method(content: str) -> str:
     match = re.search(r"^# rss_method: (.+)$", content, re.M)
     return match.group(1).strip() if match else "unrecorded"
+
+
+def _parse_host_metadata(content: str) -> dict | None:
+    for match in re.finditer(r"^# host: (.+)$", content, re.M):
+        try:
+            parsed = json.loads(match.group(1).strip())
+        except Exception:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return None
 
 
 def _split_crosslang_sections(content: str) -> dict[str, list[str]]:
@@ -992,7 +998,7 @@ def merge_platform_shards(
     if not resolved_platform_name:
         resolved_platform_name = f"{resolved_os} ({resolved_arch})"
 
-    parsed_shards: list[tuple[int, int, str, dict, dict, dict, str]] = []
+    parsed_shards: list[tuple[int, int, str, dict, dict, dict, str, dict | None]] = []
     seen_indices: set[int] = set()
     declared_total: int | None = None
     first_identity: dict | None = None
@@ -1051,7 +1057,8 @@ def merge_platform_shards(
             )
 
         shard_parsed = parse_crosslang_txt(content)
-        parsed_shards.append((idx, total, content, identity, toolchains, shard_parsed, rss_method))
+        host_meta = _parse_host_metadata(content)
+        parsed_shards.append((idx, total, content, identity, toolchains, shard_parsed, rss_method, host_meta))
 
     assert declared_total is not None and first_identity is not None
     if expected_shard_total is not None and declared_total != expected_shard_total:
@@ -1067,7 +1074,7 @@ def merge_platform_shards(
 
     all_names: set[str] = set()
     shard_order_names: list[str] = []
-    for idx, _total, _content, _id, _tc, shard_parsed, _rss in parsed_shards:
+    for idx, _total, _content, _id, _tc, shard_parsed, _rss, _host in parsed_shards:
         overlap = all_names & set(shard_parsed)
         if overlap:
             raise ValueError(
@@ -1094,8 +1101,17 @@ def merge_platform_shards(
 
     merged_toolchains = _merge_shard_toolchains(
         platform_id,
-        [(idx, tc) for idx, _total, _content, _id, tc, _parsed, _rss in parsed_shards],
+        [(idx, tc) for idx, _total, _content, _id, tc, _parsed, _rss, _host in parsed_shards],
     )
+
+    hosts: list[dict] = []
+    seen_hosts: set[str] = set()
+    for _idx, _total, _content, _id, _tc, _parsed, _rss, host_meta in parsed_shards:
+        if host_meta is not None:
+            key = json.dumps(host_meta, sort_keys=True, ensure_ascii=False)
+            if key not in seen_hosts:
+                seen_hosts.add(key)
+                hosts.append(host_meta)
 
     merged_txt = _build_merged_crosslang_txt(
         [(idx, total, content) for idx, total, content, *_ in parsed_shards],
@@ -1116,6 +1132,9 @@ def merge_platform_shards(
         "platform_id": platform_id,
         "platform_name": resolved_platform_name,
     }
+    if hosts:
+        meta["host"] = hosts[0]
+        meta["hosts"] = hosts
     payload = build_benchmark_payload(merged_parsed, meta)
     summary_md = generate_markdown_summary(payload)
 
@@ -1266,6 +1285,9 @@ def main():
         "platform_id": args.platform_id,
         "platform_name": args.platform_name or f"{args.os} ({args.arch})",
     }
+    host_meta = _parse_host_metadata(content)
+    if host_meta is not None:
+        meta["host"] = host_meta
     payload = build_benchmark_payload(parsed, meta)
 
     if args.json_out:

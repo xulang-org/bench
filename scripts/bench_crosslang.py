@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Language-capability efficiency suite: Xu vs Go / C / Rust / Zig.
+"""Language-capability efficiency suite: Xu vs Go / C / Rust.
 
 Same algorithm, same integer width (i64), while-counted loops, locked stdout.
 Not SPECcpu. Ports live in tests/bench/cross/; Xu sources in tests/bench/*.xu.
@@ -21,6 +21,7 @@ import argparse
 import functools
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -59,7 +60,11 @@ else:
 os.environ["XU_ROOT"] = str(ROOT)
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from product_compiler import resolve_product_compiler as resolve_hosted_compiler, product_compile_argv
+from product_compiler import (
+    resolve_product_compiler as resolve_hosted_compiler,
+    product_compile_argv,
+    product_compile_env,
+)
 CROSS = BENCH_ROOT / "tests" / "bench" / "cross"
 PRODUCT_XU = ROOT / "bin" / "xu"
 HOST_SEED_RESOLVER = ROOT / "scripts" / "xu_host_seed.sh"
@@ -89,10 +94,6 @@ RUST_LEVELS = (
     (2, "rustc -O2", ["-C", "opt-level=2"], "o2"),
     (3, "rustc -O3", ["-C", "opt-level=3"], "o3"),
 )
-ZIG_LEVELS = (
-    (1, "zig -OReleaseSafe", ["-OReleaseSafe"], "safe"),
-    (2, "zig -OReleaseFast", ["-OReleaseFast"], "fast"),
-)
 XU_BASE = "Xu"
 
 
@@ -105,28 +106,6 @@ def c_profiles(compiler: str) -> tuple:
 def c_link_flags() -> list[str]:
     """Link libm and pthreads on POSIX platforms for C math and concurrency workloads."""
     return ["-lm", "-pthread"] if sys.platform != "win32" else []
-
-
-def zig_compile_argv(
-    zig_bin: str,
-    src: Path,
-    flags: list[str],
-    out: Path,
-    *,
-    cache_dir: Path,
-) -> list[str]:
-    """Compile a native Zig benchmark executable with isolated cache directories."""
-    return [
-        zig_bin,
-        "build-exe",
-        *flags,
-        "--cache-dir",
-        str(cache_dir / "local"),
-        "--global-cache-dir",
-        str(cache_dir / "global"),
-        f"-femit-bin={out}",
-        str(src),
-    ]
 
 
 PCRE2_BENCHES = frozenset({"regexp_log_ops", "regexp_search_cap"})
@@ -268,6 +247,7 @@ class RunStats:
     stdout: str
     # curve from the sample whose wall is closest to median
     rss_curve: tuple[tuple[float, float], ...] = ()
+    iters: int = 0
 
 
 @dataclass(frozen=True)
@@ -281,7 +261,6 @@ class Bench:
 
 
 CORE = ("go", "c", "rs")
-CORE_ZIG = ("go", "c", "rs", "zig")
 APPLE_CRYPTO = CORE
 STDLIB_REGEX = CORE
 
@@ -465,15 +444,15 @@ BENCHES: list[Bench] = [
     Bench("raft_sim", "13915\n251318448\n", "5节点 Raft 一致性选举/复制/法定提交与周期分区仿真(24000 ticks)", CORE),
     Bench("onebrc_parallel", "3145728\n516057439\n", "1BRC 启发 8-worker 并发气象行解析与站点聚合(64分片/314万行)", ("go", "c", "rs")),
     Bench("resp_kv_concurrent", "1310720\n319053305\n", "8-worker 并发 Redis RESP2 协议解析、KV 执行与响应序列化(131万次)", ("go", "c", "rs")),
-    # Batch L: PolyBench, BLAKE3, rANS, Wasm VM, Roaring Bitmaps, Dinic Max-Flow & 3D BVH (6 languages incl. native Zig)
-    Bench("polybench_cholesky", "1584056\n662382\n", "PolyBench: 160阶 SPD 矩阵 Cholesky 分解与前后代三角求解(30轮)", CORE_ZIG),
-    Bench("polybench_fdtd_2d", "1320097\n1455868\n", "PolyBench: 128×128 二维 Maxwell FDTD 电磁波耦合差分模板(180步)", CORE_ZIG),
-    Bench("blake3_merkle", "1920\n8a4483cf130be072ff19f37abf6c1a68c8f38a8ef93f2b376bad743685f1ab7b\n", "BLAKE3 1KiB 分块压缩与二叉 Merkle 树哈希(60轮×32KiB)", CORE_ZIG),
-    Bench("rans_entropy_codec", "903770\n369438019\n", "32位查表式 rANS 非对称数字系统熵编码与无损解码(20轮×64K符号)", CORE_ZIG),
-    Bench("wasm_stack_vm", "5481788\n993054972\n", "WebAssembly 结构化栈字节码虚拟机(函数帧/分支/线性内存, ~548万步)", CORE_ZIG),
-    Bench("roaring_bitmap_ops", "10510971\n962727049\n", "Roaring 混合 Array/Bitmap 压缩位图集合代数与 rank 查询(600次)", CORE_ZIG),
-    Bench("dinic_maxflow", "469628\n547016863\n", "Dinic 阻塞流最大流求解器(BFS层次图+DFS当前弧, 64图×512点)", CORE_ZIG),
-    Bench("bvh_ray_mesh", "26146\n173202367\n", "3D BVH 包围盒树构建与 Möller-Trumbore 光线三角形网格求交(1536面/4万射线)", CORE_ZIG),
+    # Batch L: PolyBench, BLAKE3, rANS, Wasm VM, Roaring Bitmaps, Dinic Max-Flow & 3D BVH (Xu / Go / C / Rust)
+    Bench("polybench_cholesky", "1584056\n662382\n", "PolyBench: 160阶 SPD 矩阵 Cholesky 分解与前后代三角求解(30轮)", CORE),
+    Bench("polybench_fdtd_2d", "1320097\n1455868\n", "PolyBench: 128×128 二维 Maxwell FDTD 电磁波耦合差分模板(180步)", CORE),
+    Bench("blake3_merkle", "1920\n8a4483cf130be072ff19f37abf6c1a68c8f38a8ef93f2b376bad743685f1ab7b\n", "BLAKE3 1KiB 分块压缩与二叉 Merkle 树哈希(60轮×32KiB)", CORE),
+    Bench("rans_entropy_codec", "903770\n369438019\n", "32位查表式 rANS 非对称数字系统熵编码与无损解码(20轮×64K符号)", CORE),
+    Bench("wasm_stack_vm", "5481788\n993054972\n", "WebAssembly 结构化栈字节码虚拟机(函数帧/分支/线性内存, ~548万步)", CORE),
+    Bench("roaring_bitmap_ops", "10510971\n962727049\n", "Roaring 混合 Array/Bitmap 压缩位图集合代数与 rank 查询(600次)", CORE),
+    Bench("dinic_maxflow", "469628\n547016863\n", "Dinic 阻塞流最大流求解器(BFS层次图+DFS当前弧, 64图×512点)", CORE),
+    Bench("bvh_ray_mesh", "26146\n173202367\n", "3D BVH 包围盒树构建与 Möller-Trumbore 光线三角形网格求交(1536面/4万射线)", CORE),
 ]
 
 BY_NAME = {b.name: b for b in BENCHES}
@@ -551,18 +530,21 @@ def timed_runs(
     timeout_s: float | None = None,
     cwd: Path | None = None,
     before_run=None,
+    adaptive_max_iters: int = 0,
 ) -> RunStats:
     """Wall best/median + median peak RSS + median CPU.
 
     Timing runs never sample (keeps wall clean). If sample_interval_s is set,
-    one extra run captures the RSS curve.
+    one extra run captures the RSS curve. When adaptive_max_iters > n and the
+    initial n samples show high variance (median/best > 1.15) or short wall time
+    (median < 5 ms), sampling continues up to adaptive_max_iters total runs.
     """
     walls: list[float] = []
     rss: list[float] = []
     cpus: list[float] = []
     out = ""
-    total = n + (1 if discard_first else 0)
-    for i in range(total):
+
+    def _run_sample() -> tuple[float, float, float, str]:
         if before_run is not None:
             before_run()
         s = run_one(
@@ -573,13 +555,29 @@ def timed_runs(
         if s.returncode != 0:
             err = s.stderr.decode("utf-8", "replace")[-400:]
             raise SystemExit(f"run failed {path}: {err}")
-        text = s.stdout.decode("utf-8", "replace")
+        return s.wall_s, s.max_rss_mib, s.cpu_s, s.stdout.decode("utf-8", "replace")
+
+    total = n + (1 if discard_first else 0)
+    for i in range(total):
+        w, r, c, text = _run_sample()
         if discard_first and i == 0:
             continue
-        walls.append(s.wall_s)
-        rss.append(s.max_rss_mib)
-        cpus.append(s.cpu_s)
+        walls.append(w)
+        rss.append(r)
+        cpus.append(c)
         out = text
+
+    if adaptive_max_iters > len(walls) and walls:
+        best_w = min(walls)
+        med_w = median(walls)
+        if med_w < 0.005 or (best_w > 0 and (med_w / best_w) > 1.15):
+            while len(walls) < adaptive_max_iters:
+                w, r, c, text = _run_sample()
+                walls.append(w)
+                rss.append(r)
+                cpus.append(c)
+                out = text
+
     curve: tuple[tuple[float, float], ...] = ()
     if sample_interval_s is not None and sample_interval_s > 0:
         if before_run is not None:
@@ -606,6 +604,7 @@ def timed_runs(
         med_cpu_s=median(cpus),
         stdout=out,
         rss_curve=curve,
+        iters=len(walls),
     )
 
 
@@ -618,11 +617,11 @@ def _curve_slug(name: str) -> str:
     )
 
 
-def best_compile(cmd: list[str], n: int) -> float:
+def best_compile(cmd: list[str], n: int, *, env: dict[str, str] | None = None) -> float:
     times: list[float] = []
     for _ in range(n):
         t0 = time.perf_counter()
-        p = run(cmd)
+        p = run(cmd, env=env)
         dt = time.perf_counter() - t0
         if p.returncode != 0:
             detail = "\n".join(x for x in (p.stdout.strip(), p.stderr.strip()) if x)
@@ -945,6 +944,65 @@ def select_shard(benches: list[Bench], index: int, total: int) -> list[Bench]:
     return partition_shards(benches, total)[index - 1]
 
 
+def collect_host_metadata() -> dict[str, object]:
+    """Best-effort host CPU/OS metadata for cross-run comparability."""
+    cpu_model = "unknown"
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+            ).strip()
+            if out:
+                cpu_model = out
+        elif sys.platform.startswith("linux"):
+            cpuinfo = Path("/proc/cpuinfo")
+            if cpuinfo.is_file():
+                for line in cpuinfo.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if ":" in line:
+                        key, val = line.split(":", 1)
+                        if key.strip().lower() in ("model name", "hardware", "processor"):
+                            v = val.strip()
+                            if v and not v.isdigit():
+                                cpu_model = v
+                                break
+            if cpu_model == "unknown":
+                out = subprocess.check_output(
+                    ["lscpu"],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=3,
+                )
+                for line in out.splitlines():
+                    if ":" in line:
+                        key, val = line.split(":", 1)
+                        if key.strip().lower() == "model name" and val.strip():
+                            cpu_model = val.strip()
+                            break
+        elif sys.platform == "win32":
+            cpu_model = (
+                platform.processor().strip()
+                or os.environ.get("PROCESSOR_IDENTIFIER", "").strip()
+                or "unknown"
+            )
+        else:
+            cpu_model = platform.processor().strip() or "unknown"
+    except Exception:
+        cpu_model = "unknown"
+
+    logical_cpus = os.cpu_count() or 0
+    machine = platform.machine().strip() or "unknown"
+    os_release = platform.release().strip() or "unknown"
+    return {
+        "cpu_model": cpu_model,
+        "logical_cpus": logical_cpus,
+        "machine": machine,
+        "os_release": os_release,
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", help="write report here (required unless --list)")
@@ -982,6 +1040,12 @@ def main():
         help=f"timed runs per binary (default {RUN_ITERS})",
     )
     ap.add_argument(
+        "--adaptive-max-iters",
+        type=int,
+        default=0,
+        help="extend noisy (median/best > 1.15) or short (< 5ms) runs up to N samples (0 disables)",
+    )
+    ap.add_argument(
         "--discard-first",
         action="store_true",
         help="run once untimed before sampling (drop cold-cache first hit)",
@@ -1013,6 +1077,8 @@ def main():
         Path(args.out).expanduser().parent.mkdir(parents=True, exist_ok=True)
     if args.iters < 1:
         raise SystemExit("--iters must be >= 1")
+    if args.adaptive_max_iters < 0:
+        raise SystemExit("--adaptive-max-iters must be >= 0")
     if args.sample_ms < 0:
         raise SystemExit("--sample-ms must be >= 0")
 
@@ -1049,7 +1115,6 @@ def main():
         )
 
     xu_compiler = resolve_product_xu(args.xu)
-    import platform
     raw_machine = platform.machine().lower()
     if raw_machine in ("arm64", "aarch64"):
         host_machine = "arm64"
@@ -1121,7 +1186,10 @@ def main():
         "AOT no warmup; startup is an intentional short-process cell; "
         "RSS collected separately on Linux; curve=live poll (libproc|/proc|ps)"
     )
+    if args.adaptive_max_iters > args.iters:
+        log(f"# adaptive_max_iters: {args.adaptive_max_iters}")
     log(f"# rss_method: {peak_rss_method()}")
+    log(f"# host: {json.dumps(collect_host_metadata(), ensure_ascii=False, sort_keys=True)}")
     log(
         "# suite: language-capability (same algorithm; int=i64; while-counted)"
     )
@@ -1138,7 +1206,6 @@ def main():
         "go": which("go"),
         "cc": which(c_name),
         "rustc": which("rustc"),
-        "zig": which("zig"),
     }
     if tools["go"]:
         log(f"# go: {ver_line(['go', 'version'])}")
@@ -1146,8 +1213,6 @@ def main():
         log(f"# {c_name}: {ver_line([c_name, '--version'])}")
     if tools["rustc"]:
         log(f"# rustc: {ver_line(['rustc', '--version'])}")
-    if tools["zig"]:
-        log(f"# zig: {ver_line(['zig', 'version'])}")
     log("")
 
     jobs: list[tuple[str, str, list[str], Path]] = []
@@ -1217,25 +1282,6 @@ def main():
                         cmd = ["rustc", *flags, "-o", str(out), str(src)]
                     if cmd is not None:
                         add(label, bench.name, cmd, out)
-        zig_src = cross_src(bench.name, "zig")
-        if ("zig" in langs or zig_src.is_file()) and tools["zig"] and not cross_arch:
-            zig_cache = tmp / "zig_cache"
-            if args.full or (want_debug_peers and bench.xu_opt_matrix):
-                out0 = tmp / f"zig_{bench.name}_debug{ext}"
-                add(
-                    "zig -ODebug",
-                    bench.name,
-                    zig_compile_argv(tools["zig"], zig_src, ["-ODebug"], out0, cache_dir=zig_cache),
-                    out0,
-                )
-            for _level, label, flags, tag in ZIG_LEVELS:
-                outz = tmp / f"zig_{bench.name}_{tag}{ext}"
-                add(
-                    label,
-                    bench.name,
-                    zig_compile_argv(tools["zig"], zig_src, flags, outz, cache_dir=zig_cache),
-                    outz,
-                )
 
     log("## runtime + resources + binary size")
     log(
@@ -1290,6 +1336,7 @@ def main():
                     timeout_s=timeout,
                     cwd=run_dirs[bench],
                     before_run=(lambda: wait_for_loopback_capacity(BY_NAME[bench].loopback_connections)) if BY_NAME[bench].loopback_connections else None,
+                    adaptive_max_iters=args.adaptive_max_iters,
                 )
                 break
             except (SystemExit, RuntimeError) as e:
@@ -1323,15 +1370,17 @@ def main():
         med_ms = st.med_s * 1000
         cpu_ms = st.med_cpu_s * 1000
         if ok == 'OK':
+            extra_fields = {"iters": st.iters} if (args.adaptive_max_iters > 0 or st.iters != args.iters) else {}
             record(name, bench, 'ok', wall_ms=med_ms, best_ms=best_ms,
-                   rss_mib=st.med_rss_mib, cpu_ms=cpu_ms, bytes=sz, text_bytes=tx_sz)
+                   rss_mib=st.med_rss_mib, cpu_ms=cpu_ms, bytes=sz, text_bytes=tx_sz, **extra_fields)
             if args.max_text_kib is not None and name == XU_BASE and (tx_sz / 1024.0) > args.max_text_kib:
                 fail_mismatch = True
                 log(f"# FAIL: {bench} Xu .text {tx_sz / 1024.0:.1f} KiB > --max-text-kib {args.max_text_kib:.1f}")
         else:
             record(name, bench, 'stdout_mismatch', error=ok)
         spark = sparkline(st.rss_curve) if st.rss_curve else ""
-        extra = f"  {spark}" if spark else ""
+        iters_note = f"  [n={st.iters}]" if st.iters and st.iters != args.iters else ""
+        extra = (f"  {spark}" if spark else "") + iters_note
         log(
             f"{name:<22} {bench:<14} {best_ms:8.1f} {med_ms:8.1f} "
             f"{st.med_rss_mib:8.2f} {cpu_ms:8.1f} {sz:10d}  {ok}{extra}"
@@ -1360,18 +1409,26 @@ def main():
         log("")
         log("## compile (already-built compilers, best-of-5)")
         log(f"{'impl':<22} {'bench':<14} {'best_ms':>8}")
-        compile_jobs: list[tuple[str, str, list[str]]] = []
+        compile_jobs: list[tuple[str, str, list[str], dict[str, str] | None]] = []
+        xu_ct_cache = tmp / "xu_ct_cache"
+        xu_ct_home = tmp / "xu_ct_home"
+        xu_ct_env = product_compile_env(xu_ct_cache, xu_ct_home, root=ROOT)
         for bench in selected:
             for _level, label, flags, tag in XU_LEVELS:
                 compile_jobs.append(
                     (
                         label,
                         bench.name,
-                        xu_compile_argv(
-                            xu_src(bench.name),
-                            flags,
-                            tmp / f"ct_xu_{bench.name}_{tag}",
-                        ),
+                        [
+                            str(xu_compiler),
+                            "build",
+                            str(xu_src(bench.name)),
+                            *xu_target_flags,
+                            *flags,
+                            "-o",
+                            str(tmp / f"ct_xu_{bench.name}_{tag}{ext}"),
+                        ],
+                        xu_ct_env,
                     )
                 )
             if "go" in bench.langs and tools["go"] and not cross_arch:
@@ -1386,6 +1443,7 @@ def main():
                             str(tmp / f"ct_go_{bench.name}"),
                             *peer_sources(bench.name, "go"),
                         ],
+                        None,
                     )
                 )
             if "c" in bench.langs and tools["cc"] and not (
@@ -1397,7 +1455,7 @@ def main():
                         c_name, src_c, flags, tmp / f"ct_c_{bench.name}_{tag}", clang_arch_flags=clang_arch_flags
                     )
                     if cmd_c is not None:
-                        compile_jobs.append((label, bench.name, cmd_c))
+                        compile_jobs.append((label, bench.name, cmd_c, None))
             if "rs" in bench.langs and tools["rustc"] and not cross_arch:
                 src_rs = cross_src(bench.name, "rs")
                 use_cargo = bench.name in CARGO_REGEX_BENCHES
@@ -1411,27 +1469,10 @@ def main():
                         else:
                             cmd_rs = ["rustc", *flags, "-o", str(ct_out), str(src_rs)]
                         if cmd_rs is not None:
-                            compile_jobs.append((label, bench.name, cmd_rs))
-            zig_src = cross_src(bench.name, "zig")
-            if ("zig" in bench.langs or zig_src.is_file()) and tools["zig"] and not cross_arch:
-                zig_ct_cache = tmp / "zig_ct_cache"
-                for _level, label, flags, tag in ZIG_LEVELS:
-                    compile_jobs.append(
-                        (
-                            label,
-                            bench.name,
-                            zig_compile_argv(
-                                tools["zig"],
-                                zig_src,
-                                flags,
-                                tmp / f"ct_zig_{bench.name}_{tag}{ext}",
-                                cache_dir=zig_ct_cache,
-                            ),
-                        )
-                    )
-        for name, bench, cmd in compile_jobs:
+                            compile_jobs.append((label, bench.name, cmd_rs, None))
+        for name, bench, cmd, job_env in compile_jobs:
             try:
-                ms = best_compile(cmd, COMPILE_ITERS) * 1000
+                ms = best_compile(cmd, COMPILE_ITERS, env=job_env) * 1000
                 log(f"{name:<22} {bench:<14} {ms:8.1f}")
             except SystemExit as exc:
                 fail_mismatch = True
@@ -1444,8 +1485,6 @@ def main():
         "rustc -O1",
         "rustc -O2",
         "rustc -O3",
-        "zig -OReleaseSafe",
-        "zig -OReleaseFast",
     )
 
     def size_rows(bench_name: str) -> list[tuple[str, int]]:
@@ -1474,7 +1513,7 @@ def main():
     log("")
     log(
         "## binary size summary  "
-        "(default Xu, C and Rust O1–O3, Go and Zig, KiB, not stripped)"
+        "(default Xu, C and Rust O1–O3, Go, KiB, not stripped)"
     )
     col_widths = [max(12, len(p) + 2) for p in SIZE_PEERS]
     hdr = f"{'bench':<20}" + "".join(f"{p:>{w}}" for p, w in zip(SIZE_PEERS, col_widths))

@@ -75,3 +75,32 @@ def test_windows_compile_metrics_do_not_report_bash_as_the_compiler(tmp_path, mo
         assert math.isnan(stats.med_rss_mib) and math.isnan(stats.med_cpu_s)
     else:
         assert stats.med_rss_mib == 12.0 and stats.med_cpu_s == 0.125
+
+
+def test_product_compile_env_isolates_cache_and_strips_overrides(tmp_path):
+    root = tmp_path / "xu_root"
+    (root / "src").mkdir(parents=True)
+    cache_dir = tmp_path / "ct_cache"
+    home_dir = tmp_path / "ct_home"
+    base_env = {
+        "PATH": "/usr/bin",
+        "XUPATH": "/tmp/escape",
+        "XUOS": "linux",
+        "XUARCH": "x64",
+        "XU_BOOT_EXTRA": "1",
+        "XU_HEAP_STATS": "1",
+        "XU_SEED": "/tmp/seed",
+        "XU_PRODUCT_XUPATH": "/tmp/prod",
+    }
+    env = product_compiler.product_compile_env(cache_dir, home_dir, root=root, base_env=base_env)
+    assert cache_dir.is_dir()
+    assert home_dir.is_dir()
+    assert env["PATH"] == "/usr/bin"
+    assert env["LC_ALL"] == "C"
+    assert env["XUPATH"] == ""
+    assert env["XU_STDLIB_ROOT"] == (root / "src").resolve().as_posix()
+    assert env["XU_CACHE"] == cache_dir.resolve().as_posix()
+    assert env["HOME"] == home_dir.resolve().as_posix()
+    assert env["USERPROFILE"] == env["HOME"]
+    for key in ("XUOS", "XUARCH", "XU_BOOT_EXTRA", "XU_HEAP_STATS", "XU_SEED", "XU_PRODUCT_XUPATH"):
+        assert key not in env
