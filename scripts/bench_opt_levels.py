@@ -651,7 +651,7 @@ def main() -> int:
             log(f"{bench.name:<18} {IMPL_XU:<8}  MISSING {src_xu}")
             fail = 1
             continue
-        xu_suffix = ".exe" if sys.platform == "win32" else ".xin"
+        xu_suffix = ".exe" if sys.platform == "win32" else ""
         for opt in XU_MODES:
             out = tmp / f"xu_{bench.name}.{opt_label(opt, IMPL_XU)}{xu_suffix}"
             if not do_compile(
