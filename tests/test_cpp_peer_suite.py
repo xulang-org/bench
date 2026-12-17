@@ -31,16 +31,19 @@ class TestCppPeerSuite(unittest.TestCase):
             self.assertEqual(argv[:4], ["clang++", "-std=c++20", "-O2", "-o"])
             self.assertIn("-lm", argv)
             self.assertIn("-pthread", argv)
+            self.assertNotIn("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", argv)
 
         with patch.object(suite.sys, "platform", "win32"):
             argv_http = suite.cxx_compile_argv(
                 "clang++", suite.cross_src("http_concurrent", "cpp"), ["-O2"], Path("out.exe")
             )
             self.assertIn("-lws2_32", argv_http)
+            self.assertIn("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", argv_http)
             argv_plain = suite.cxx_compile_argv(
                 "clang++", suite.cross_src("loop_sum", "cpp"), ["-O2"], Path("out.exe")
             )
             self.assertNotIn("-lws2_32", argv_plain)
+            self.assertIn("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", argv_plain)
 
         toolchains = summary.parse_toolchains(
             "# clang: Ubuntu clang 21.1.0\n"

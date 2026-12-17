@@ -126,6 +126,11 @@ def cxx_link_flags(bench_name: str = "") -> list[str]:
     return ["-lm", "-pthread"]
 
 
+def cxx_platform_flags() -> list[str]:
+    """Allow Clang++ on Windows runners paired with newer MSVC STL headers."""
+    return ["-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"] if sys.platform == "win32" else []
+
+
 PCRE2_BENCHES = frozenset({"regexp_log_ops", "regexp_search_cap"})
 CARGO_REGEX_BENCHES = frozenset({"regexp_log_ops", "regexp_search_cap"})
 CARGO_REGEX_MANIFEST = CROSS / "cargo_regex" / "Cargo.toml"
@@ -183,7 +188,7 @@ def c_compile_argv(
     *,
     clang_arch_flags: list[str] | None = None,
 ) -> list[str] | None:
-    cf: list[str] = []
+    cf: list[str] = list(cxx_platform_flags())
     ld = list(c_link_flags())
     if src.stem in PCRE2_BENCHES:
         resolved = pcre2_compile_flags()
@@ -203,7 +208,7 @@ def cxx_compile_argv(
     *,
     clang_arch_flags: list[str] | None = None,
 ) -> list[str] | None:
-    cf: list[str] = []
+    cf: list[str] = list(cxx_platform_flags())
     ld = list(cxx_link_flags(src.stem))
     if src.stem in PCRE2_BENCHES:
         resolved = pcre2_compile_flags()

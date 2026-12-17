@@ -374,7 +374,7 @@ jobs:
           clang -O2 "-I${PCRE2_PREFIX}/include" -DPCRE2_STATIC -o /tmp/pcre2_smoke.exe "$(to_win /tmp/pcre2_smoke.c)" "$LIB_FILE"
           /tmp/pcre2_smoke.exe
           cp /tmp/pcre2_smoke.c /tmp/pcre2_smoke.cpp
-          clang++ -std=c++20 -O2 "-I${PCRE2_PREFIX}/include" -DPCRE2_STATIC -o /tmp/pcre2_smoke_cxx.exe "$(to_win /tmp/pcre2_smoke.cpp)" "$LIB_FILE"
+          clang++ -std=c++20 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -O2 "-I${PCRE2_PREFIX}/include" -DPCRE2_STATIC -o /tmp/pcre2_smoke_cxx.exe "$(to_win /tmp/pcre2_smoke.cpp)" "$LIB_FILE"
           /tmp/pcre2_smoke_cxx.exe
           rm -f /tmp/pcre2_smoke.c /tmp/pcre2_smoke.cpp /tmp/pcre2_smoke.exe /tmp/pcre2_smoke_cxx.exe
           echo "PCRE2_CFLAGS=-I${PCRE2_PREFIX}/include -DPCRE2_STATIC" >> "$GITHUB_ENV"
