@@ -283,7 +283,7 @@ jobs:
       - name: Ensure Clang is available (Linux)
         if: runner.os == 'Linux'
         run: |
-          if ! command -v clang >/dev/null; then
+          if ! command -v clang >/dev/null || ! command -v clang++ >/dev/null; then
             if [ -x ../xu/scripts/install_ubuntu_ci_packages.sh ]; then
               ../xu/scripts/install_ubuntu_ci_packages.sh clang
             else
@@ -292,6 +292,13 @@ jobs:
             fi
           fi
           clang --version
+          clang++ --version
+
+      - name: Verify Clang++ is available (macOS / Windows)
+        if: runner.os != 'Linux'
+        run: |
+          clang --version
+          clang++ --version
 
       - name: Ensure PCRE2 dev library is available (Linux)
         if: runner.os == 'Linux'
@@ -366,7 +373,10 @@ jobs:
             '}' > /tmp/pcre2_smoke.c
           clang -O2 "-I${PCRE2_PREFIX}/include" -DPCRE2_STATIC -o /tmp/pcre2_smoke.exe "$(to_win /tmp/pcre2_smoke.c)" "$LIB_FILE"
           /tmp/pcre2_smoke.exe
-          rm -f /tmp/pcre2_smoke.c /tmp/pcre2_smoke.exe
+          cp /tmp/pcre2_smoke.c /tmp/pcre2_smoke.cpp
+          clang++ -std=c++20 -O2 "-I${PCRE2_PREFIX}/include" -DPCRE2_STATIC -o /tmp/pcre2_smoke_cxx.exe "$(to_win /tmp/pcre2_smoke.cpp)" "$LIB_FILE"
+          /tmp/pcre2_smoke_cxx.exe
+          rm -f /tmp/pcre2_smoke.c /tmp/pcre2_smoke.cpp /tmp/pcre2_smoke.exe /tmp/pcre2_smoke_cxx.exe
           echo "PCRE2_CFLAGS=-I${PCRE2_PREFIX}/include -DPCRE2_STATIC" >> "$GITHUB_ENV"
           echo "PCRE2_LDFLAGS=${LIB_FILE}" >> "$GITHUB_ENV"
 

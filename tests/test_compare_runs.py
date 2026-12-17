@@ -63,3 +63,23 @@ def test_compare_runs_flags_multi_platform_regression_and_uses_shared_peers(tmp_
         ["--old", str(old_dir), "--new", str(new_dir), "--exclude", "loop_x", "--fail"]
     )
     assert rc_excluded == 0
+
+
+def test_compare_runs_includes_cpp_wall_ms_in_native_keys(tmp_path: Path):
+    assert "cpp_wall_ms" in compare_runs.NATIVE_KEYS
+    old_dir = _write_run(
+        tmp_path / "old_cpp",
+        {
+            "linux-x64": [{"name": "cpp_only", "category": "algo", "xu_wall_ms": 10.0, "cpp_wall_ms": 10.0}],
+            "linux-arm64": [{"name": "cpp_only", "category": "algo", "xu_wall_ms": 10.0, "cpp_wall_ms": 10.0}],
+        },
+    )
+    new_dir = _write_run(
+        tmp_path / "new_cpp",
+        {
+            "linux-x64": [{"name": "cpp_only", "category": "algo", "xu_wall_ms": 12.5, "cpp_wall_ms": 10.0}],
+            "linux-arm64": [{"name": "cpp_only", "category": "algo", "xu_wall_ms": 12.5, "cpp_wall_ms": 10.0}],
+        },
+    )
+    _shared, regs = compare_runs.compare_run_dirs(old_dir, new_dir, threshold=0.15, min_platforms=2)
+    assert [r.bench for r in regs] == ["cpp_only"]

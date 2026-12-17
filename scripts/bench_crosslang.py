@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Language-capability efficiency suite: Xu vs Go / C / Rust.
+"""Language-capability efficiency suite: Xu vs Go / C / C++ / Rust.
 
 Same algorithm, same integer width (i64), while-counted loops, locked stdout.
 Not SPECcpu. Ports live in tests/bench/cross/; Xu sources in tests/bench/*.xu.
@@ -89,6 +89,11 @@ C_LEVELS = (
     (2, "clang -O2", ["-O2"], "o2"),
     (3, "clang -O3", ["-O3"], "o3"),
 )
+CXX_LEVELS = (
+    (1, "clang++ -O1", ["-O1"], "o1"),
+    (2, "clang++ -O2", ["-O2"], "o2"),
+    (3, "clang++ -O3", ["-O3"], "o3"),
+)
 RUST_LEVELS = (
     (1, "rustc -O1", ["-C", "opt-level=1"], "o1"),
     (2, "rustc -O2", ["-C", "opt-level=2"], "o2"),
@@ -103,9 +108,22 @@ def c_profiles(compiler: str) -> tuple:
                  for level, _label, flags, tag in C_LEVELS)
 
 
+def cxx_profiles(compiler: str) -> tuple:
+    """Keep C++ optimization levels comparable without relabelling g++ as clang++."""
+    return tuple((level, f"{compiler} -O{level}", list(flags), tag)
+                 for level, _label, flags, tag in CXX_LEVELS)
+
+
 def c_link_flags() -> list[str]:
     """Link libm and pthreads on POSIX platforms for C math and concurrency workloads."""
     return ["-lm", "-pthread"] if sys.platform != "win32" else []
+
+
+def cxx_link_flags(bench_name: str = "") -> list[str]:
+    """Link libm and pthreads on POSIX, or ws2_32 on Windows for socket workloads."""
+    if sys.platform == "win32":
+        return ["-lws2_32"] if bench_name == "http_concurrent" else []
+    return ["-lm", "-pthread"]
 
 
 PCRE2_BENCHES = frozenset({"regexp_log_ops", "regexp_search_cap"})
@@ -177,6 +195,26 @@ def c_compile_argv(
     return [c_name, *(clang_arch_flags or []), *flags, *cf, "-o", str(out), str(src), *ld]
 
 
+def cxx_compile_argv(
+    cxx_name: str,
+    src: Path,
+    flags: list[str],
+    out: Path,
+    *,
+    clang_arch_flags: list[str] | None = None,
+) -> list[str] | None:
+    cf: list[str] = []
+    ld = list(cxx_link_flags(src.stem))
+    if src.stem in PCRE2_BENCHES:
+        resolved = pcre2_compile_flags()
+        if resolved is None:
+            return None
+        p_cf, p_ld = resolved
+        cf.extend(p_cf)
+        ld.extend(p_ld)
+    return [cxx_name, "-std=c++20", *(clang_arch_flags or []), *flags, *cf, "-o", str(out), str(src), *ld]
+
+
 def cargo_rust_compile_argv(
     rustc_bin: str | None,
     src: Path,
@@ -215,6 +253,16 @@ def select_c_compiler(explicit: str | None, target: str | None) -> str:
         raise SystemExit("--xu-target requires --cc=clang")
     if explicit and not which(name):
         raise SystemExit(f"requested C compiler unavailable: {name}")
+    return name
+
+
+def select_cxx_compiler(explicit: str | None, target: str | None) -> str:
+    # Apple cross-target flags require Clang++; host builds may use g++.
+    name = explicit or ("clang++" if target or which("clang++") else "g++")
+    if target and name != "clang++":
+        raise SystemExit("--xu-target requires --cxx=clang++")
+    if explicit and not which(name):
+        raise SystemExit(f"requested C++ compiler unavailable: {name}")
     return name
 
 
@@ -260,7 +308,7 @@ class Bench:
     loopback_connections: int = 0
 
 
-CORE = ("go", "c", "rs")
+CORE = ("go", "c", "cpp", "rs")
 APPLE_CRYPTO = CORE
 STDLIB_REGEX = CORE
 
@@ -296,13 +344,13 @@ BENCHES: list[Bench] = [
         "chan_ping",
         "124999750000\n",
         "channel/调度",
-        ("go", "rs"),
+        ("go", "cpp", "rs"),
     ),
     Bench(
         "http_concurrent",
         "3200\n35945209188\n",
         "HTTP 高并发吞吐(自环回,16 并发 x 200 请求)",
-        ("go", "rs"),
+        ("go", "cpp", "rs"),
         loopback_connections=3200,
     ),
     Bench("map_ops", "20000100000\n", "哈希表插入/查找", CORE),
@@ -369,8 +417,8 @@ BENCHES: list[Bench] = [
     Bench("plb2_nqueen", "2279184\n", "PLB2: 15 皇后位运算迭代回溯", CORE),
     Bench("plb2_sudoku", "76429265\n", "PLB2: kudoku 精确覆盖数独求解(10题×20轮)", CORE),
     Bench("plb2_bedcov", "20405663\n25513653603\n", "PLB2: 隐式区间树重叠统计(20万×20万)", CORE),
-    Bench("thread_ring", "407\n", "并发令牌环(503协程×10万次传递)", ("go", "c", "rs")),
-    Bench("skynet", "999000\n", "并发10叉树扇出汇总(2轮×1111任务)", ("go", "rs")),
+    Bench("thread_ring", "407\n", "并发令牌环(503协程×10万次传递)", ("go", "c", "cpp", "rs")),
+    Bench("skynet", "999000\n", "并发10叉树扇出汇总(2轮×1111任务)", ("go", "cpp", "rs")),
     Bench("scimark_montecarlo", "3926586\n", "SciMark2: 蒙特卡洛圆周率采样(500万次)", CORE),
     Bench("scimark_sor", "5088322\n", "SciMark2: 100×100 二维 SOR 超松弛(500轮)", CORE),
     Bench("scimark_lu", "15237382\n", "SciMark2: 100×100 稠密矩阵部分主元 LU 分解(30轮)", CORE),
@@ -409,7 +457,7 @@ BENCHES: list[Bench] = [
     Bench("kmeans_cluster", "267395148\n88966\n", "8维 K-Means 聚类迭代(8192点×16簇×25轮)", CORE),
     Bench("order_book_match", "161133\n760872136\n", "金融限价订单簿价格-时间优先撮合与 O(1) 撤单(25万事件)", CORE),
     Bench("x25519_dh", "100\nb1a5a73158904c020866c13939dd7e1aa26852ee1d2609c92e5a8f1debe2150a\n", "RFC 7748 Curve25519 / X25519 蒙哥马利阶梯密钥交换(100轮)", CORE),
-    Bench("parallel_mapreduce", "8388608\n317365354\n", "8 Worker 并发 MapReduce 通道扇出/归约流水线(64分片×13万条)", ("go", "rs")),
+    Bench("parallel_mapreduce", "8388608\n317365354\n", "8 Worker 并发 MapReduce 通道扇出/归约流水线(64分片×13万条)", ("go", "cpp", "rs")),
     Bench("regexp_log_ops", "346800\n5826000\n", "标准库正则日志提取、切分与分组替换(1200轮×36行)", STDLIB_REGEX),
     Bench("regexp_search_cap", "140000\n1868800\n", "标准库正则大文本预过滤、多组捕获与Unicode匹配", STDLIB_REGEX),
     # Batch H: AI Infrastructure & Media/Signal Codecs
@@ -442,9 +490,9 @@ BENCHES: list[Bench] = [
     Bench("mlkem_ntt", "1022805277\n192364152\n", "NIST ML-KEM Z_3329[X]/(X^256+1) NTT/INTT 与 k=3 矩阵乘(800轮)", CORE),
     Bench("related_post_gen", "20000\n919640609\n", "Zipf 标签倒排索引与 Top-5 相关文章共现推荐(4000篇x96标签)", CORE),
     Bench("raft_sim", "13915\n251318448\n", "5节点 Raft 一致性选举/复制/法定提交与周期分区仿真(24000 ticks)", CORE),
-    Bench("onebrc_parallel", "3145728\n516057439\n", "1BRC 启发 8-worker 并发气象行解析与站点聚合(64分片/314万行)", ("go", "c", "rs")),
-    Bench("resp_kv_concurrent", "1310720\n319053305\n", "8-worker 并发 Redis RESP2 协议解析、KV 执行与响应序列化(131万次)", ("go", "c", "rs")),
-    # Batch L: PolyBench, BLAKE3, rANS, Wasm VM, Roaring Bitmaps, Dinic Max-Flow & 3D BVH (Xu / Go / C / Rust)
+    Bench("onebrc_parallel", "3145728\n516057439\n", "1BRC 启发 8-worker 并发气象行解析与站点聚合(64分片/314万行)", ("go", "c", "cpp", "rs")),
+    Bench("resp_kv_concurrent", "1310720\n319053305\n", "8-worker 并发 Redis RESP2 协议解析、KV 执行与响应序列化(131万次)", ("go", "c", "cpp", "rs")),
+    # Batch L: PolyBench, BLAKE3, rANS, Wasm VM, Roaring Bitmaps, Dinic Max-Flow & 3D BVH (Xu / Go / C / C++ / Rust)
     Bench("polybench_cholesky", "1584056\n662382\n", "PolyBench: 160阶 SPD 矩阵 Cholesky 分解与前后代三角求解(30轮)", CORE),
     Bench("polybench_fdtd_2d", "1320097\n1455868\n", "PolyBench: 128×128 二维 Maxwell FDTD 电磁波耦合差分模板(180步)", CORE),
     Bench("blake3_merkle", "1920\n8a4483cf130be072ff19f37abf6c1a68c8f38a8ef93f2b376bad743685f1ab7b\n", "BLAKE3 1KiB 分块压缩与二叉 Merkle 树哈希(60轮×32KiB)", CORE),
@@ -1018,6 +1066,8 @@ def main():
     )
     ap.add_argument("--cc", choices=("clang", "gcc"),
                     help="C compiler (default: clang, falling back to gcc on the host)")
+    ap.add_argument("--cxx", choices=("clang++", "g++"),
+                    help="C++ compiler (default: clang++, falling back to g++ on the host)")
     ap.add_argument("--skip-compile-times", action="store_true")
     ap.add_argument(
         "--benches",
@@ -1026,7 +1076,7 @@ def main():
     ap.add_argument(
         "--quick",
         action="store_true",
-        help="skip debug-peer builds and compile-time section; keep default Xu plus C and Rust O1–O3",
+        help="skip debug-peer builds and compile-time section; keep default Xu plus C, C++ and Rust O1–O3",
     )
     ap.add_argument(
         "--full",
@@ -1197,20 +1247,25 @@ def main():
     if shard_spec is not None:
         log(f"# shard: {shard_spec[0]}/{shard_spec[1]}")
     if cross_arch:
-        log("# cross-arch peers: clang only (Go/Rust host binaries omitted)")
-    # Cross-target Apple flags require Clang. GCC fallback is host-only and
+        log("# cross-arch peers: clang/clang++ only (Go/Rust host binaries omitted)")
+    # Cross-target Apple flags require Clang/Clang++. GCC/G++ fallback is host-only and
     # must retain its own identity in every timing/size/compile row.
     c_name = select_c_compiler(args.cc, args.xu_target)
     c_levels = c_profiles(c_name)
+    cxx_name = select_cxx_compiler(args.cxx, args.xu_target)
+    cxx_levels = cxx_profiles(cxx_name)
     tools = {
         "go": which("go"),
         "cc": which(c_name),
+        "cxx": which(cxx_name),
         "rustc": which("rustc"),
     }
     if tools["go"]:
         log(f"# go: {ver_line(['go', 'version'])}")
     if tools["cc"]:
         log(f"# {c_name}: {ver_line([c_name, '--version'])}")
+    if tools["cxx"]:
+        log(f"# {cxx_name}: {ver_line([cxx_name, '--version'])}")
     if tools["rustc"]:
         log(f"# rustc: {ver_line(['rustc', '--version'])}")
     log("")
@@ -1258,6 +1313,22 @@ def main():
                 for _level, label, flags, tag in c_levels:
                     out = tmp / f"c_{bench.name}_{tag}{ext}"
                     cmd = c_compile_argv(c_name, src, flags, out, clang_arch_flags=clang_arch_flags)
+                    if cmd is not None:
+                        add(label, bench.name, cmd, out)
+        if "cpp" in langs and tools["cxx"]:
+            src = cross_src(bench.name, "cpp")
+            if bench.name in PCRE2_BENCHES and (cross_arch or pcre2_compile_flags() is None):
+                reason = "cross-arch target" if cross_arch else "libpcre2-8 unavailable"
+                log(f"# note: skipping C++ peer for {bench.name} ({reason})")
+            else:
+                if args.full or (want_debug_peers and bench.xu_opt_matrix):
+                    out0 = tmp / f"cxx_{bench.name}_o0{ext}"
+                    cmd0 = cxx_compile_argv(cxx_name, src, ["-O0"], out0, clang_arch_flags=clang_arch_flags)
+                    if cmd0 is not None:
+                        add(f"{cxx_name} -O0", bench.name, cmd0, out0)
+                for _level, label, flags, tag in cxx_levels:
+                    out = tmp / f"cxx_{bench.name}_{tag}{ext}"
+                    cmd = cxx_compile_argv(cxx_name, src, flags, out, clang_arch_flags=clang_arch_flags)
                     if cmd is not None:
                         add(label, bench.name, cmd, out)
         if "rs" in langs and tools["rustc"] and not cross_arch:
@@ -1456,6 +1527,16 @@ def main():
                     )
                     if cmd_c is not None:
                         compile_jobs.append((label, bench.name, cmd_c, None))
+            if "cpp" in bench.langs and tools["cxx"] and not (
+                bench.name in PCRE2_BENCHES and (cross_arch or pcre2_compile_flags() is None)
+            ):
+                src_cxx = cross_src(bench.name, "cpp")
+                for _level, label, flags, tag in cxx_levels:
+                    cmd_cxx = cxx_compile_argv(
+                        cxx_name, src_cxx, flags, tmp / f"ct_cxx_{bench.name}_{tag}{ext}", clang_arch_flags=clang_arch_flags
+                    )
+                    if cmd_cxx is not None:
+                        compile_jobs.append((label, bench.name, cmd_cxx, None))
             if "rs" in bench.langs and tools["rustc"] and not cross_arch:
                 src_rs = cross_src(bench.name, "rs")
                 use_cargo = bench.name in CARGO_REGEX_BENCHES
@@ -1482,6 +1563,7 @@ def main():
         "Xu",
         "go build",
         *(label for _level, label, _flags, _tag in c_levels),
+        *(label for _level, label, _flags, _tag in cxx_levels),
         "rustc -O1",
         "rustc -O2",
         "rustc -O3",
@@ -1513,7 +1595,7 @@ def main():
     log("")
     log(
         "## binary size summary  "
-        "(default Xu, C and Rust O1–O3, Go, KiB, not stripped)"
+        "(default Xu, C, C++ and Rust O1–O3, Go, KiB, not stripped)"
     )
     col_widths = [max(12, len(p) + 2) for p in SIZE_PEERS]
     hdr = f"{'bench':<20}" + "".join(f"{p:>{w}}" for p, w in zip(SIZE_PEERS, col_widths))

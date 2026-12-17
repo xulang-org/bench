@@ -322,6 +322,7 @@ class TestShardMergeAndImportCompatibility(unittest.TestCase):
         canonical = [b.name for b in suite.BENCHES]
         tc_base = {
             "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+            "clang++": "Ubuntu clang version 21.1.8 (6ubuntu1)",
             "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
             "go": "go version go1.27.4 linux/amd64",
         }
