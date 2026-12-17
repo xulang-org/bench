@@ -36,6 +36,21 @@ class PeerCompilationTests(unittest.TestCase):
         self.compile_and_run("clang", "c", "regexp_log_ops", levels.clang_compile_argv)
 
     @unittest.skipUnless(
+        shutil.which("clang++"),
+        "clang++ reference compiler unavailable",
+    )
+    def test_cpp_aes_and_chan_ping_compile_and_match_golden(self):
+        self.compile_and_run("clang++", "cpp", "aes128_key_setup", levels.clangxx_compile_argv)
+        self.compile_and_run("clang++", "cpp", "chan_ping", levels.clangxx_compile_argv)
+
+    @unittest.skipUnless(
+        shutil.which("clang++") and crosslang.pcre2_compile_flags() is not None,
+        "clang++ or libpcre2-8 unavailable",
+    )
+    def test_cpp_pcre2_regexp_compiles_and_matches_golden(self):
+        self.compile_and_run("clang++", "cpp", "regexp_log_ops", levels.clangxx_compile_argv)
+
+    @unittest.skipUnless(
         shutil.which("rustc") and crosslang.has_cargo_for(),
         "rustc or cargo unavailable",
     )

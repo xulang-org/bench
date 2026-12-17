@@ -14,7 +14,7 @@ import product_compiler
 def test_windows_uses_git_bash_without_interpolating_arguments(monkeypatch):
     runner = Path("wrapper with spaces.sh")
     compiler = Path("compiler with spaces.exe")
-    arguments = ["build", "source ' $name; file.xu", "-o", "output with spaces.xin"]
+    arguments = ["build", "source ' $name; file.xu", "-o", "output with spaces"]
     with monkeypatch.context() as context:
         context.setattr(product_compiler.sys, "platform", "win32")
         context.setattr(product_compiler, "git_bash", lambda: Path("git bash.exe"))
@@ -48,7 +48,7 @@ def test_real_wrapper_launch_preserves_unicode_arguments_and_failure(tmp_path):
     runner.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 7\n', encoding="utf-8", newline="\n")
     runner.chmod(0o755)
     compiler = directory / "xu.exe"
-    arguments = ["build", "中文 ' $literal; source.xu", "", "-o", "out with spaces.xin"]
+    arguments = ["build", "中文 ' $literal; source.xu", "", "-o", "out with spaces"]
     command = product_compiler.product_compile_argv(compiler, *arguments, runner=runner)
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=15)
     assert result.returncode == 7, result.stderr
@@ -59,7 +59,7 @@ def test_real_wrapper_launch_preserves_unicode_arguments_and_failure(tmp_path):
 def test_windows_compile_metrics_do_not_report_bash_as_the_compiler(tmp_path, monkeypatch, wrapped):
     import bench_opt_levels as levels
     from types import SimpleNamespace
-    output = tmp_path / "program.xin"
+    output = tmp_path / "program"
     def sample(command, **kwargs):
         output.write_bytes(b"compiled")
         return SimpleNamespace(returncode=0, stderr=b"", stdout=b"", wall_s=0.5,

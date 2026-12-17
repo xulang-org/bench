@@ -19,13 +19,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 echo "bench_compile: hosted seed compiling next compiler..."
-/usr/bin/time -p "$ROOT/scripts/run_product_compiler.sh" "$XU" build --timings $GEN1_SRCS -o "$tmp/gen1.xin" >"$tmp/boot.timings" 2>"$tmp/boot.time"
+/usr/bin/time -p "$ROOT/scripts/run_product_compiler.sh" "$XU" build --timings $GEN1_SRCS -o "$tmp/gen1" >"$tmp/boot.timings" 2>"$tmp/boot.time"
 grep '^timings:' "$tmp/boot.timings" "$tmp/boot.time" | tail -1 > "$tmp/boot.line" || true
 
-chmod +x "$tmp/gen1.xin"
+chmod +x "$tmp/gen1"
 
 echo "bench_compile: Gen1 self-compile (slow)..."
-/usr/bin/time -p "$ROOT/scripts/run_product_compiler.sh" "$tmp/gen1.xin" build --timings $GEN1_SRCS -o "$tmp/gen2" >"$tmp/gen1.timings" 2>"$tmp/gen1.time"
+/usr/bin/time -p "$ROOT/scripts/run_product_compiler.sh" "$tmp/gen1" build --timings $GEN1_SRCS -o "$tmp/gen2" >"$tmp/gen1.timings" 2>"$tmp/gen1.time"
 grep '^timings:' "$tmp/gen1.timings" "$tmp/gen1.time" | tail -1 > "$tmp/gen1.line" || true
 
 {

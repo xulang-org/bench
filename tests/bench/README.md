@@ -3,15 +3,15 @@
 按常规语言能力面（循环、递归、字符串、数组、矩阵下标、排序、浮点、方法、并发、哈希、map、接口派发、match/switch、函数值），而不是 SPECcpu。
 
 新增 [Osprey 24 题](osprey/README.md) 保持上游原始算法、规模和确定性金标，
-与既有相似题分别注册；每题提供 Xu / Go / C / Rust 端口。
+与既有相似题分别注册；每题提供 Xu / Go / C / C++ / Rust 端口。
 
 以下列出部分负载；当前负载与对照语言清单以仓库根目录的 `make list` 为准。
 本页的 `make` 和 `scripts/` 命令也从仓库根目录执行，环境准备见[根 README](../../README.md)。
 
 | 负载 | 度量面 | Xu | 对照 |
 |---|---|---|---|
-| `startup` | 进程启动 + 空 `main` | `startup.xu` | Go / C / Rust |
-| `loop_sum` | 整数循环（运行时参数上界防折叠） | `loop_sum.xu` | Go / C / Rust |
+| `startup` | 进程启动 + 空 `main` | `startup.xu` | Go / C / C++ / Rust |
+| `loop_sum` | 整数循环（运行时参数上界防折叠） | `loop_sum.xu` | Go / C / C++ / Rust |
 | `fib` | 递归调用 `fib(34)`（双基线分支+运行时上界防折叠） | `fib.xu` | 同上 |
 | `nested_loop` | 嵌套循环 | `nested_loop.xu` | 同上 |
 | `method_sum` | 结构体方法（运行时参数上界防折叠） | `method_sum.xu` | 同上 |
@@ -25,8 +25,8 @@
 | `sort_lcg` | LCG + stdlib 排序 | `sort.ints` | 各语言 stdlib sort |
 | `algorithm_search` | 标准包二分查找热路径 | `sort.search_ints` | C `lower_bound` 同算法 |
 | `sha256_chain` | 链式 SHA-256 | `crypto/sha256` | Go `crypto/sha256`；C/Rust 同算法直译 |
-| `chan_ping` | 缓冲 channel（Xu 协作式微协程 vs Go goroutine / Rust OS 线程） | `chan` + `xu` worker | Go goroutine+chan（同模型）；Rust `sync_channel`+`std::thread`（OS 线程跨模型参照） |
-| `http_concurrent` | HTTP 高并发端到端吞吐（16 并发 × 200 请求，自环回） | `net/http` server + 裸 TCP client | Go `net/http`+goroutine（同模型）；Rust `std::net`+OS 线程（跨模型参照） |
+| `chan_ping` | 缓冲 channel（Xu 协作式微协程 vs Go goroutine / C++ & Rust OS 线程） | `chan` + `xu` worker | Go goroutine+chan（同模型）；C++ `std::thread` & Rust `sync_channel`+`std::thread`（OS 线程跨模型参照） |
+| `http_concurrent` | HTTP 高并发端到端吞吐（16 并发 × 200 请求，自环回） | `net/http` server + 裸 TCP client | Go `net/http`+goroutine（同模型）；C++ socket+`std::thread` & Rust `std::net`+OS 线程（跨模型参照） |
 | `math_bits` | 位计数/旋转/翻转热路径 | `math/bits` | arm64/x64 直接调用对齐 Clang 指令选择 |
 | `map_ops` | 20 万次 map 插入 + 查找 | 语言 `map` | Go map / C 开地址表 / Rust HashMap |
 | `iface_sum` | 800 万次接口方法 | `struct@` 动态派发 | Go interface / C 函数指针表 / Rust `dyn Trait` |
@@ -44,8 +44,8 @@
 | `plb2_nqueen` | [PLB2](plb2/README.md) 15 皇后位运算迭代回溯 | `plb2_nqueen.xu` | Go / C / Rust |
 | `plb2_sudoku` | [PLB2](plb2/README.md) `kudoku` 精确覆盖数独求解（10 题 × 20 轮） | `plb2_sudoku.xu` | Go / C / Rust |
 | `plb2_bedcov` | [PLB2](plb2/README.md) 隐式区间树重叠统计（20 万 × 20 万） | `plb2_bedcov.xu` | Go / C / Rust |
-| `thread_ring` | 503 节点并发令牌环（10 万次传递；M:N 协程 vs OS 线程） | `thread_ring.xu` | Go goroutine（同模型）/ C pthreads & Rust `std::thread`（OS 线程参照） |
-| `skynet` | 10 叉树协程扇出汇总（2 轮 × 1111 任务；M:N 协程 vs 线程池） | `skynet.xu` | Go goroutine（同模型）/ Rust 工作窃取线程池（跨模型参照） |
+| `thread_ring` | 503 节点并发令牌环（10 万次传递；M:N 协程 vs OS 线程） | `thread_ring.xu` | Go goroutine（同模型）/ C pthreads & C++/Rust `std::thread`（OS 线程参照） |
+| `skynet` | 10 叉树协程扇出汇总（2 轮 × 1111 任务；M:N 协程 vs 线程池） | `skynet.xu` | Go goroutine（同模型）/ C++ & Rust 工作窃取线程池（跨模型参照） |
 | `scimark_montecarlo` | [SciMark2](scimark2/README.md) 蒙特卡洛圆周率采样（500 万次） | `scimark_montecarlo.xu` | Go / C / Rust |
 | `scimark_sor` | [SciMark2](scimark2/README.md) 100×100 二维超松弛（500 轮） | `scimark_sor.xu` | Go / C / Rust |
 | `scimark_lu` | [SciMark2](scimark2/README.md) 100×100 部分主元 LU 分解（30 轮） | `scimark_lu.xu` | Go / C / Rust |
@@ -84,9 +84,9 @@
 | `kmeans_cluster` | [AI/量化](graphics_ai/README.md) 8 维 K-Means 聚类迭代（8192 点 × 16 簇 × 25 轮） | `kmeans_cluster.xu` | Go / C / Rust |
 | `order_book_match` | [AI/量化](graphics_ai/README.md) 金融限价订单簿价格-时间优先撮合与 O(1) 撤单 | `order_book_match.xu` | Go / C / Rust |
 | `x25519_dh` | [现代密码](graphics_ai/README.md) RFC 7748 Curve25519 / X25519 蒙哥马利阶梯密钥交换 | `x25519_dh.xu` | Go / C / Rust |
-| `parallel_mapreduce` | [并发流水线](graphics_ai/README.md) 8 Worker 并发 MapReduce 通道扇出与归约 | `parallel_mapreduce.xu` | Go / Rust |
-| `regexp_log_ops` | 标准库正则日志匹配、切分与分组替换（1200 轮 × 36 行） | `regexp_log_ops.xu` | Go / C(PCRE2) / Rust(`regex`) |
-| `regexp_search_cap` | 标准库正则大文本预过滤、多组捕获与 Unicode 搜索 | `regexp_search_cap.xu` | Go / C(PCRE2) / Rust(`regex`) |
+| `parallel_mapreduce` | [并发流水线](graphics_ai/README.md) 8 Worker 并发 MapReduce 通道扇出与归约 | `parallel_mapreduce.xu` | Go / C++ / Rust |
+| `regexp_log_ops` | 标准库正则日志匹配、切分与分组替换（1200 轮 × 36 行） | `regexp_log_ops.xu` | Go / C/C++(PCRE2) / Rust(`regex`) |
+| `regexp_search_cap` | 标准库正则大文本预过滤、多组捕获与 Unicode 搜索 | `regexp_search_cap.xu` | Go / C/C++(PCRE2) / Rust(`regex`) |
 | `bpe_tokenizer` | 字节对编码（BPE）词表训练与编解码（64 规则 × 32KB） | `bpe_tokenizer.xu` | Go / C / Rust |
 | `llama_quant_infer` | Llama 2 风格 int8 量化 Transformer 推理（RMSNorm/RoPE/SwiGLU/GQA） | `llama_quant_infer.xu` | Go / C / Rust |
 | `hnsw_ann_search` | HNSW 分层可导航小世界向量近似最近邻（2000 向量 × 32 维） | `hnsw_ann_search.xu` | Go / C / Rust |
@@ -133,9 +133,9 @@
 - 优化诊断：`python3 scripts/opt_stage_bisect.py --bench=iface_sum` 比较默认优化与 `--no-opt`，支持优化阶段转储的编译器可进一步定位。
 - 跨语言：`make crosslang`（通过 hosted seed resolver 选择产品编译器，再由 hermetic wrapper 编译 Xu 负载；此入口不执行自举固定点检查）
   - 直接运行脚本时也使用同一 resolver；默认从 Xu 仓库的 `bin/xu` 或 hosted snapshot 选择，`--xu=PATH` 可指定另一个 hosted 产品编译器
-  - `--quick` 省去对照语言的调试档和编译时间；Xu 使用默认优化，Clang（主机缺失时 GCC）、rustc 的 O1/O2/O3 仍全部参与（安静机器；热机会偏慢）
+  - `--quick` 省去对照语言的调试档和编译时间；Xu 使用默认优化，Clang/Clang++（主机缺失时 GCC/G++）、rustc 的 O1/O2/O3 仍全部参与（安静机器；热机会偏慢）
   - `--benches=loop_sum,fib` 子集
-  - `--benches=math_bits,algorithm_search --xu-target=macos-x64` 由产品 `xu` 交叉生成 X64，并与 `clang -arch x86_64` 在 Rosetta 下对照
+  - `--benches=math_bits,algorithm_search --xu-target=macos-x64` 由产品 `xu` 交叉生成 X64，并与 `clang -arch x86_64` / `clang++ -arch x86_64` 在 Rosetta 下对照
   - `--discard-first` 丢掉冷缓存首跑
   - `--iters=N` 改采样次数（默认 7）
   - `--sample-ms=5` 运行中 RSS 采样间隔（`0` 关曲线）；SVG/CSV → `<out>.curves/`

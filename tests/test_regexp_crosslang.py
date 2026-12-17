@@ -48,7 +48,7 @@ class TestRegexpCrosslangBenchmarks(unittest.TestCase):
             self.assertNotIn(b"\r", golden_bytes)
             self.assertEqual(golden_bytes.decode("ascii"), suite.BY_NAME[name].expect)
             self.assertTrue((ROOT / "tests" / "bench" / f"{name}.xu").is_file())
-            for ext in ("go", "c", "rs"):
+            for ext in ("go", "c", "cpp", "rs"):
                 self.assertTrue((ROOT / "tests" / "bench" / "cross" / f"{name}.{ext}").is_file())
 
     def test_regexp_log_ops_oracle(self) -> None:

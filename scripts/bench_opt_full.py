@@ -75,7 +75,7 @@ def run_xu_timings(xu: Path, benches) -> str:
         capture_output=True, text=True, check=True,
     )
     phase_flags = ["--timings"] if "--timings" in help_result.stdout else []
-    suffix = ".exe" if sys.platform == "win32" else ".xin"
+    suffix = ".exe" if sys.platform == "win32" else ""
     lines = [
         f"{TIMINGS_MARK} (one shot per mode; product {xu})",
         f"{'bench':<18} {'mode':<7} "

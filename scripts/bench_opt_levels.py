@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Xu vs Clang vs Go vs Rustc runtime + resource sweep.
+"""Xu vs Clang vs Clang++ vs Go vs Rustc runtime + resource sweep.
 
 Xu: default and --no-opt. Clang and rustc keep their own optimization levels.
 Go: O0 = -gcflags=all=-N -l; O1=O2=O3 = go build (one binary).
@@ -46,6 +46,8 @@ from bench_crosslang import (  # noqa: E402
     c_link_flags,
     cargo_rust_compile_argv,
     cross_src,
+    cxx_compile_argv,
+    cxx_link_flags,
     has_cargo_for,
     median,
     parse_benches,
@@ -90,6 +92,7 @@ def opt_label(opt: int, impl: str) -> str:
 
 IMPL_XU = "xu"
 IMPL_CLANG = "clang"
+IMPL_CXX = "clang++"
 IMPL_GO = "go"
 IMPL_RUSTC = "rustc"
 ALIAS_O1 = {IMPL_GO}
@@ -242,6 +245,13 @@ def clang_compile_argv(clang: str, src: Path, opt: int, out: Path) -> list[str]:
     argv = c_compile_argv(clang, src, [f"-O{opt}"], out)
     if argv is None:
         return [clang, f"-O{opt}", "-o", str(out), str(src), *c_link_flags()]
+    return argv
+
+
+def clangxx_compile_argv(clangxx: str, src: Path, opt: int, out: Path) -> list[str]:
+    argv = cxx_compile_argv(clangxx, src, [f"-O{opt}"], out)
+    if argv is None:
+        return [clangxx, "-std=c++20", f"-O{opt}", "-o", str(out), str(src), *cxx_link_flags(src.stem)]
     return argv
 
 
@@ -406,9 +416,11 @@ def main() -> int:
         help="hosted product compiler lane (default: product)",
     )
     ap.add_argument("--clang", default="clang")
+    ap.add_argument("--cxx", default="clang++")
     ap.add_argument("--go", default="go")
     ap.add_argument("--rustc", default="rustc")
     ap.add_argument("--no-clang", action="store_true")
+    ap.add_argument("--no-cxx", action="store_true")
     ap.add_argument("--no-go", action="store_true")
     ap.add_argument("--no-rustc", action="store_true")
     ap.add_argument("--out", help="write report to this path")
@@ -456,11 +468,12 @@ def main() -> int:
         raise SystemExit("--compile-iters must be >= 1")
 
     if args.list:
-        print(f"{'bench':<18} {'c':<4} {'go':<4} {'rs':<4} face")
+        print(f"{'bench':<18} {'c':<4} {'cpp':<4} {'go':<4} {'rs':<4} face")
         for b in BENCHES:
             print(
                 f"{b.name:<18} "
                 f"{'yes' if 'c' in b.langs else 'no':<4} "
+                f"{'yes' if 'cpp' in b.langs else 'no':<4} "
                 f"{'yes' if 'go' in b.langs else 'no':<4} "
                 f"{'yes' if 'rs' in b.langs else 'no':<4} "
                 f"{b.face}"
@@ -480,6 +493,7 @@ def main() -> int:
     if gate:
         args.no_rustc = True
         args.no_clang = True
+        args.no_cxx = True
         args.no_go = True
         args.no_compile_times = True
         args.skip_runtime = False
@@ -502,6 +516,7 @@ def main() -> int:
         return p
 
     clang_bin = pick(args.no_clang, "clang", args.clang)
+    cxx_bin = pick(args.no_cxx, "clang++", args.cxx)
     go_bin = pick(args.no_go, "go", args.go)
     rustc_bin = pick(args.no_rustc, "rustc", args.rustc)
 
@@ -547,6 +562,10 @@ def main() -> int:
         log(f"# clang: {ver_line([clang_bin, '--version'])}")
     else:
         log("# clang: skipped")
+    if cxx_bin:
+        log(f"# clang++: {ver_line([cxx_bin, '--version'])}")
+    else:
+        log("# clang++: skipped")
     if go_bin:
         log(f"# go: {ver_line([go_bin, 'version'])}")
         log("# go tiers: O0 = -gcflags=all=-N -l; O1=O2=O3 = go build default")
@@ -589,12 +608,15 @@ def main() -> int:
     table: dict[str, dict[str, dict[int, Cell]]] = {
         IMPL_XU: {},
         IMPL_CLANG: {},
+        IMPL_CXX: {},
         IMPL_GO: {},
         IMPL_RUSTC: {},
     }
     impls_order = [IMPL_XU]
     if clang_bin:
         impls_order.append(IMPL_CLANG)
+    if cxx_bin:
+        impls_order.append(IMPL_CXX)
     if go_bin:
         impls_order.append(IMPL_GO)
     if rustc_bin:
@@ -604,6 +626,7 @@ def main() -> int:
     ctable: dict[str, dict[str, dict[int, RunStats]]] = {
         IMPL_XU: {},
         IMPL_CLANG: {},
+        IMPL_CXX: {},
         IMPL_GO: {},
         IMPL_RUSTC: {},
     }
@@ -651,7 +674,7 @@ def main() -> int:
             log(f"{bench.name:<18} {IMPL_XU:<8}  MISSING {src_xu}")
             fail = 1
             continue
-        xu_suffix = ".exe" if sys.platform == "win32" else ".xin"
+        xu_suffix = ".exe" if sys.platform == "win32" else ""
         for opt in XU_MODES:
             out = tmp / f"xu_{bench.name}.{opt_label(opt, IMPL_XU)}{xu_suffix}"
             if not do_compile(
@@ -673,7 +696,7 @@ def main() -> int:
         ) -> None:
             if tool is None or lang not in bench.langs:
                 return
-            if lang == "c" and bench.name in PCRE2_BENCHES and pcre2_compile_flags() is None:
+            if lang in ("c", "cpp") and bench.name in PCRE2_BENCHES and pcre2_compile_flags() is None:
                 log(f"  skip {impl} {bench.name}: libpcre2-8 unavailable")
                 return
             if lang == "rs" and bench.name in CARGO_REGEX_BENCHES and not has_cargo_for(tool):
@@ -689,6 +712,7 @@ def main() -> int:
                 do_compile(impl, bench.name, opt, argv_fn(tool, src, opt, out), out)
 
         try_lang(IMPL_CLANG, "c", "c", clang_bin, clang_compile_argv, OPTS)
+        try_lang(IMPL_CXX, "cpp", "cpp", cxx_bin, clangxx_compile_argv, OPTS)
         try_lang(IMPL_GO, "go", "go", go_bin, go_compile_argv, (0, 1))
         try_lang(IMPL_RUSTC, "rs", "rs", rustc_bin, rustc_compile_argv, OPTS)
 
@@ -854,6 +878,7 @@ def main() -> int:
 
         for impl, name in (
             (IMPL_CLANG, "clang"),
+            (IMPL_CXX, "clang++"),
             (IMPL_GO, "go"),
             (IMPL_RUSTC, "rustc"),
         ):
@@ -953,6 +978,7 @@ def main() -> int:
         emit_pivot("compile CPU median ms (user+sys)", ct_cpu, ctable)
         for impl, name in (
             (IMPL_CLANG, "clang"),
+            (IMPL_CXX, "clang++"),
             (IMPL_GO, "go"),
             (IMPL_RUSTC, "rustc"),
         ):

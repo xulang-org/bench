@@ -37,6 +37,8 @@ class FairnessContractTests(unittest.TestCase):
             self.assertIn("args().len", xu_text, name)
             c_text = (ROOT / "tests" / "bench" / "cross" / f"{name}.c").read_text(encoding="utf-8")
             self.assertIn("argc", c_text, name)
+            cpp_text = (ROOT / "tests" / "bench" / "cross" / f"{name}.cpp").read_text(encoding="utf-8")
+            self.assertIn("argc", cpp_text, name)
             rs_text = (ROOT / "tests" / "bench" / "cross" / f"{name}.rs").read_text(encoding="utf-8")
             self.assertIn("std::env::args().len()", rs_text, name)
             go_text = (ROOT / "tests" / "bench" / "cross" / f"{name}.go").read_text(encoding="utf-8")
@@ -57,12 +59,15 @@ class FairnessContractTests(unittest.TestCase):
         records = [
             {"bench": "matmul", "impl": "Xu", "status": "ok", "wall_ms": 10.0, "best_ms": 9.8, "rss_mib": 2.0, "cpu_ms": 9.5, "bytes": 40000},
             {"bench": "matmul", "impl": "clang -O3", "status": "ok", "wall_ms": 10.0, "best_ms": 9.8, "rss_mib": 2.0, "cpu_ms": 9.5, "bytes": 35000},
+            {"bench": "matmul", "impl": "clang++ -O3", "status": "ok", "wall_ms": 8.0, "best_ms": 7.9, "rss_mib": 2.1, "cpu_ms": 7.8, "bytes": 36000},
             {"bench": "aes128_encrypt", "impl": "Xu", "status": "ok", "wall_ms": 30.0, "best_ms": 29.0, "rss_mib": 1.6, "cpu_ms": 29.0, "bytes": 49000},
             {"bench": "aes128_encrypt", "impl": "clang -O3", "status": "ok", "wall_ms": 15.0, "best_ms": 14.5, "rss_mib": 1.7, "cpu_ms": 14.5, "bytes": 34000},
+            {"bench": "aes128_encrypt", "impl": "clang++ -O3", "status": "ok", "wall_ms": 15.0, "best_ms": 14.5, "rss_mib": 1.7, "cpu_ms": 14.5, "bytes": 34000},
             {"bench": "fib", "impl": "Xu", "status": "ok", "wall_ms": 20.0, "best_ms": 19.0, "rss_mib": 1.6, "cpu_ms": 19.0, "bytes": 33000},
             {"bench": "fib", "impl": "clang -O3", "status": "ok", "wall_ms": 10.0, "best_ms": 9.5, "rss_mib": 1.6, "cpu_ms": 9.5, "bytes": 33000},
             {"bench": "thread_ring", "impl": "Xu", "status": "ok", "wall_ms": 15.0, "best_ms": 14.0, "rss_mib": 2.0, "cpu_ms": 14.0, "bytes": 50000},
             {"bench": "thread_ring", "impl": "go build", "status": "ok", "wall_ms": 15.0, "best_ms": 14.0, "rss_mib": 8.0, "cpu_ms": 14.0, "bytes": 2400000},
+            {"bench": "thread_ring", "impl": "clang++ -O3", "status": "ok", "wall_ms": 450.0, "best_ms": 440.0, "rss_mib": 10.0, "cpu_ms": 440.0, "bytes": 380000},
             {"bench": "thread_ring", "impl": "rustc -O3", "status": "ok", "wall_ms": 600.0, "best_ms": 590.0, "rss_mib": 12.0, "cpu_ms": 590.0, "bytes": 450000},
         ]
         names = ["matmul", "aes128_encrypt", "fib", "thread_ring"]
@@ -74,16 +79,21 @@ class FairnessContractTests(unittest.TestCase):
         self.assertEqual(meta["summary"]["full_suite"]["count"], 4)
         self.assertEqual(meta["summary"]["concurrency_same_model"]["peers"]["go"]["geomean"], 1.0)
         self.assertEqual(meta["summary"]["concurrency_cross_model"]["peers"]["rust"]["geomean"], 0.03)
+        self.assertEqual(meta["summary"]["core_single_thread"]["peers"]["cpp"]["compared"], 2)
         by_name = {b["name"]: b for b in payload["benches"]}
         self.assertEqual(by_name["matmul"]["cohort"], "core")
+        self.assertEqual(by_name["matmul"]["cpp_wall_ms"], 8.0)
+        self.assertEqual(by_name["matmul"]["ratio_vs_cpp"], 1.25)
         self.assertEqual(by_name["aes128_encrypt"]["cohort"], "core")
         self.assertEqual(by_name["aes128_encrypt"]["aes_mode"], "symmetric_software")
         self.assertEqual(by_name["fib"]["cohort"], "micro")
         self.assertEqual(by_name["thread_ring"]["cohort"], "concurrency")
         self.assertEqual(by_name["thread_ring"]["concurrency_models"]["same_model_peers"], ["go"])
+        self.assertIn("cpp", by_name["thread_ring"]["concurrency_models"]["cross_model_peers"])
         md = summary.generate_markdown_summary(payload)
         self.assertIn("统计口径汇总", md)
         self.assertIn("单线程同构核心", md)
+        self.assertIn("vs C++ 最佳", md)
 
 
 if __name__ == "__main__":

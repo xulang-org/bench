@@ -118,7 +118,7 @@ def main() -> int:
 
     src = xu_src(args.bench)
     flags = [] if args.ra is None else [f"--ra={args.ra}"]
-    suffix = ".exe" if sys.platform == "win32" else ".xin"
+    suffix = ".exe" if sys.platform == "win32" else ""
     with tempfile.TemporaryDirectory(prefix="xu-opt-bisect-") as directory:
         work = Path(directory)
         results = {}

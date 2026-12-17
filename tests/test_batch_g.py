@@ -25,7 +25,7 @@ BATCH_G_SPECS: dict[str, tuple[tuple[str, ...], str]] = {
     "kmeans_cluster": (suite.CORE, "ai"),
     "order_book_match": (suite.CORE, "ai"),
     "x25519_dh": (suite.CORE, "crypto"),
-    "parallel_mapreduce": (("go", "rs"), "concurrency"),
+    "parallel_mapreduce": (("go", "cpp", "rs"), "concurrency"),
 }
 
 

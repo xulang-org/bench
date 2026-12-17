@@ -178,53 +178,60 @@ CONCURRENCY_MODELS: dict[str, dict] = {
         "xu": "M:N cooperative coroutines + chan",
         "go": "M:N goroutines + chan",
         "rust": "OS std::thread + mpsc::sync_channel",
+        "cpp": "OS std::thread + bounded mutex/condvar channel",
         "same_model_peers": ["go"],
-        "cross_model_peers": ["rust"],
+        "cross_model_peers": ["rust", "cpp"],
     },
     "http_concurrent": {
         "xu": "M:N coroutines + net/http",
         "go": "M:N goroutines + net/http",
         "rust": "OS std::thread + std::net::TcpListener",
+        "cpp": "OS std::thread + POSIX/Winsock2 TCP server",
         "same_model_peers": ["go"],
-        "cross_model_peers": ["rust"],
+        "cross_model_peers": ["rust", "cpp"],
     },
     "thread_ring": {
         "xu": "503 M:N cooperative coroutines + chan",
         "go": "503 M:N goroutines + chan",
         "rust": "503 OS std::thread + mpsc::sync_channel",
         "c": "503 OS pthreads/Win32 threads + condvar",
+        "cpp": "503 OS std::thread + mutex/condvar",
         "same_model_peers": ["go"],
-        "cross_model_peers": ["rust", "c"],
+        "cross_model_peers": ["rust", "c", "cpp"],
     },
     "skynet": {
         "xu": "10-ary M:N coroutine fan-out + chan",
         "go": "10-ary goroutine fan-out + chan",
         "rust": "Fixed OS thread pool + work-stealing queue",
+        "cpp": "Fixed OS std::thread pool + mutex/atomic task tree",
         "same_model_peers": ["go"],
-        "cross_model_peers": ["rust"],
+        "cross_model_peers": ["rust", "cpp"],
     },
     "parallel_mapreduce": {
         "xu": "8 M:N coroutine workers + chan",
         "go": "8 goroutine workers + chan",
         "rust": "8 OS std::thread workers + mpsc::sync_channel",
+        "cpp": "8 OS std::thread workers + bounded channel",
         "same_model_peers": ["go"],
-        "cross_model_peers": ["rust"],
+        "cross_model_peers": ["rust", "cpp"],
     },
     "onebrc_parallel": {
         "xu": "8 M:N coroutine workers + chan",
         "go": "8 goroutine workers + chan",
         "rust": "8 OS std::thread workers + mpsc::sync_channel",
         "c": "8 OS pthreads/Win32 threads + ring queue",
+        "cpp": "8 OS std::thread workers + ring queue",
         "same_model_peers": ["go"],
-        "cross_model_peers": ["rust", "c"],
+        "cross_model_peers": ["rust", "c", "cpp"],
     },
     "resp_kv_concurrent": {
         "xu": "8 M:N coroutine workers + chan",
         "go": "8 goroutine workers + chan",
         "rust": "8 OS std::thread workers + mpsc::sync_channel",
         "c": "8 OS pthreads/Win32 threads + ring queue",
+        "cpp": "8 OS std::thread workers + ring queue",
         "same_model_peers": ["go"],
-        "cross_model_peers": ["rust", "c"],
+        "cross_model_peers": ["rust", "c", "cpp"],
     },
 }
 
@@ -268,7 +275,7 @@ def _peer_cohort_stats(benches: list[dict], peers: tuple[str, ...]) -> dict[str,
 def compute_cohort_summary(benches: list[dict]) -> dict:
     core_rows = [b for b in benches if b.get("cohort") == "core"]
     conc_rows = [b for b in benches if b.get("cohort") == "concurrency"]
-    all_peers = ("c", "rust", "go")
+    all_peers = ("c", "cpp", "rust", "go")
     return {
         "core_single_thread": {
             "count": len(core_rows),
@@ -284,7 +291,7 @@ def compute_cohort_summary(benches: list[dict]) -> dict:
         },
         "concurrency_cross_model": {
             "count": len(conc_rows),
-            "peers": _peer_cohort_stats(conc_rows, ("rust", "c")),
+            "peers": _peer_cohort_stats(conc_rows, ("rust", "c", "cpp")),
         },
     }
 
@@ -442,8 +449,8 @@ def parse_crosslang_txt(content: str) -> dict:
 def parse_toolchains(content: str) -> dict:
     """Keep versions from the same raw measurement log, never the import host."""
     versions = {}
-    for name in ("clang", "rustc", "go"):
-        match = re.search(r"^# " + name + r": (.+)$", content, re.M)
+    for name in ("clang", "clang++", "rustc", "go"):
+        match = re.search(r"^# " + re.escape(name) + r": (.+)$", content, re.M)
         if match:
             versions[name] = match.group(1).strip()
         else:
@@ -464,7 +471,8 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
                        and implementations[name]["wall_ms"] > 0]
             return min(choices, key=lambda impl: impl["wall_ms"]) if choices else None
 
-        c_opt = select_best_opt("clang")
+        c_opt = select_best_opt("clang") or select_best_opt("gcc")
+        cpp_opt = select_best_opt("clang++") or select_best_opt("g++")
         rust_opt = select_best_opt("rustc")
         go_opt = implementations.get("go build")
 
@@ -490,9 +498,11 @@ def build_benchmark_payload(results: dict, meta: dict | None = None) -> dict:
             "xu_rss_mib": xu.get("rss_mib"),
             "xu_bytes": xu.get("bytes"),
             "c_wall_ms": c_opt["wall_ms"] if c_opt else None,
+            "cpp_wall_ms": cpp_opt["wall_ms"] if cpp_opt else None,
             "rust_wall_ms": rust_opt["wall_ms"] if rust_opt else None,
             "go_wall_ms": go_opt.get("wall_ms") if go_opt else None,
             "ratio_vs_c": calc_ratio(c_opt),
+            "ratio_vs_cpp": calc_ratio(cpp_opt),
             "ratio_vs_rust": calc_ratio(rust_opt),
             "ratio_vs_go": calc_ratio(go_opt),
             "implementations": implementations,
@@ -540,19 +550,19 @@ def generate_markdown_summary(payload: dict) -> str:
         f"- **运行平台 / 架构**: `{platform_label}`",
         f"- **编译器版本**: `Xu v{meta['xu_version']}`",
         f"- **测试负载数量**: `{meta['total_benches']}` 项算法与业务场景",
-        f"- **对比语言**: `C (Clang best O1–O3)`, `Rust (rustc best O1–O3)`, `Go (go build)`",
+        f"- **对比语言**: `C (Clang best O1–O3)`, `C++ (Clang++ best O1–O3)`, `Rust (rustc best O1–O3)`, `Go (go build)`",
         f"- **评测准则**: `{meta['methodology']}`",
         "",
         "### 📐 统计口径汇总 (Cohort Summary)",
         "",
-        "| 统计口径 | 负载数 | vs C 最佳 | vs Rust 最佳 | vs Go | 说明 |",
-        "|---|---:|---:|---:|---:|---|",
+        "| 统计口径 | 负载数 | vs C 最佳 | vs C++ 最佳 | vs Rust 最佳 | vs Go | 说明 |",
+        "|---|---:|---:|---:|---:|---:|---|",
     ]
     cohort_rows = [
         ("单线程同构核心 (`Core`)", "core_single_thread", "剔除并发、微基准启动/折叠项及标准库哈希链"),
         ("全量负载 (`All`)", "full_suite", "全部实测工作负载几何均值"),
         ("并发同模型 (`vs Go`)", "concurrency_same_model", "Xu M:N 协程 vs Go goroutine"),
-        ("并发跨模型参照 (`vs Rust/C`)", "concurrency_cross_model", "Xu M:N 协程 vs Rust `std::thread` / C `pthreads`"),
+        ("并发跨模型参照 (`vs Rust/C/C++`)", "concurrency_cross_model", "Xu M:N 协程 vs Rust `std::thread` / C `pthreads` / C++ `std::thread`"),
     ]
     summary_data = meta.get("summary") or compute_cohort_summary(benches)
     def _fmt_cohort_cell(stats: dict | None) -> str:
@@ -564,20 +574,20 @@ def generate_markdown_summary(payload: dict) -> str:
         peers = bucket.get("peers", {})
         lines.append(
             f"| {label} | {bucket.get('count', 0)} | "
-            f"{_fmt_cohort_cell(peers.get('c'))} | {_fmt_cohort_cell(peers.get('rust'))} | "
-            f"{_fmt_cohort_cell(peers.get('go'))} | {note} |"
+            f"{_fmt_cohort_cell(peers.get('c'))} | {_fmt_cohort_cell(peers.get('cpp'))} | "
+            f"{_fmt_cohort_cell(peers.get('rust'))} | {_fmt_cohort_cell(peers.get('go'))} | {note} |"
         )
     lines.extend([
         "",
         "### 🌟 核心特性与资源开销总览",
         "",
-        "| 特性 / 负载 | Xu | Go | C 最佳 (O1–O3) | Rust 最佳 (O1–O3) | 表现分析 |",
-        "|---|---:|---:|---:|---:|---|",
+        "| 特性 / 负载 | Xu | Go | C 最佳 (O1–O3) | C++ 最佳 (O1–O3) | Rust 最佳 (O1–O3) | 表现分析 |",
+        "|---|---:|---:|---:|---:|---:|---|",
     ])
 
     versions = meta.get("toolchains", {})
     lines[8:8] = [f"- **{name}**: `{versions.get(name) or 'not available in this run'}`"
-                  for name in ("clang", "rustc", "go")]
+                  for name in ("clang", "clang++", "rustc", "go")]
     key_benches = [
         "startup", "chan_ping", "loop_sum", "matmul", "sroa_vec3", "aes128_encrypt",
         "plb2_nqueen", "scimark_fft", "awfy_richards", "treap_ops",
@@ -587,6 +597,7 @@ def generate_markdown_summary(payload: dict) -> str:
         if not item:
             continue
         c_str = f"{item['c_wall_ms']:.1f}ms" if item['c_wall_ms'] else "—"
+        cpp_str = f"{item['cpp_wall_ms']:.1f}ms" if item.get('cpp_wall_ms') else "—"
         rust_str = f"{item['rust_wall_ms']:.1f}ms" if item['rust_wall_ms'] else "—"
         go_str = f"{item['go_wall_ms']:.1f}ms" if item['go_wall_ms'] else "—"
         note = ""
@@ -595,7 +606,7 @@ def generate_markdown_summary(payload: dict) -> str:
         elif kb == "startup":
             note = f"极速冷启动，领先 Go {round((item['go_wall_ms']/item['xu_wall_ms']-1)*100)}%" if item['go_wall_ms'] else "极速原生冷启动"
         elif kb == "chan_ping":
-            note = "Xu M:N 微协程调度（vs Go goroutine 同模型 / Rust OS 线程跨模型参照）"
+            note = "Xu M:N 微协程调度（vs Go goroutine 同模型 / Rust & C++ OS 线程跨模型参照）"
         elif kb == "sroa_vec3":
             note = "SROA 字段标量展开消除冗余访问"
         elif kb == "aes128_encrypt":
@@ -609,25 +620,26 @@ def generate_markdown_summary(payload: dict) -> str:
         elif kb == "treap_ops":
             note = "节点池分裂合并动态树结构"
         xu_str = f"{item['xu_wall_ms']:.2f}ms" if item['xu_wall_ms'] is not None else item['xu_status']
-        lines.append(f"| **{item['desc_zh']}** (`{kb}`) | **{xu_str}** | {go_str} | {c_str} | {rust_str} | {note} |")
+        lines.append(f"| **{item['desc_zh']}** (`{kb}`) | **{xu_str}** | {go_str} | {c_str} | {cpp_str} | {rust_str} | {note} |")
 
     lines.extend([
         "",
         "### 📊 全量横向性能对比表 (Wall Time 中位数，ms)",
         "",
-        "| 负载类别 | 负载名称 | Xu (ms) | Go (ms) | C 最佳 (ms) | Rust 最佳 (ms) | Xu / 最佳对照 |",
-        "|---|---|---:|---:|---:|---:|---:|",
+        "| 负载类别 | 负载名称 | Xu (ms) | Go (ms) | C 最佳 (ms) | C++ 最佳 (ms) | Rust 最佳 (ms) | Xu / 最佳对照 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
     ])
 
     for b in benches:
         cat_zh = CATEGORY_NAMES.get(b["category"], (b["category"], ""))[0]
         c_val = f"{b['c_wall_ms']:.2f}" if b['c_wall_ms'] is not None else "—"
+        cpp_val = f"{b['cpp_wall_ms']:.2f}" if b.get('cpp_wall_ms') is not None else "—"
         rust_val = f"{b['rust_wall_ms']:.2f}" if b['rust_wall_ms'] is not None else "—"
         go_val = f"{b['go_wall_ms']:.2f}" if b['go_wall_ms'] is not None else "—"
         ratio_c = f"{b['ratio_vs_c']}×" if b['ratio_vs_c'] is not None else "—"
         xu_val = f"{b['xu_wall_ms']:.2f}" if b['xu_wall_ms'] is not None else b['xu_status']
         lines.append(
-            f"| {cat_zh} | `{b['name']}`<br><small>{b['desc_zh']}</small> | **{xu_val}** | {go_val} | {c_val} | {rust_val} | {ratio_c} |"
+            f"| {cat_zh} | `{b['name']}`<br><small>{b['desc_zh']}</small> | **{xu_val}** | {go_val} | {c_val} | {cpp_val} | {rust_val} | {ratio_c} |"
         )
 
     lines.append("")
@@ -668,10 +680,10 @@ def generate_multi_arch_summary(aggregated: dict) -> str:
 
     # Versions belong to each measured platform, not the aggregation host.
     lines.extend(["", "### 编译工具链版本 / Measured toolchains", "",
-                  "| Platform | Clang | Rust | Go |", "|---|---|---|---|"])
+                  "| Platform | Clang | Clang++ | Rust | Go |", "|---|---|---|---|---|"])
     for pid, data in platforms.items():
         versions = data.get("metadata", {}).get("toolchains", {})
-        values = [versions.get(name) or "unavailable" for name in ("clang", "rustc", "go")]
+        values = [versions.get(name) or "unavailable" for name in ("clang", "clang++", "rustc", "go")]
         lines.append("| " + " | ".join([pid, *values]) + " |")
     lines.append("")
 
@@ -699,8 +711,8 @@ def generate_multi_arch_summary(aggregated: dict) -> str:
         "",
         "### 📐 六平台统计口径汇总（单线程同构核心 Core vs 全量 All vs 并发模型）",
         "",
-        "| 平台 | Core vs Clang | Core vs rustc | All vs Clang | All vs rustc | 并发 vs Go (同模型) | 并发 vs Rust (OS线程) |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| 平台 | Core vs Clang | Core vs Clang++ | Core vs rustc | All vs Clang | All vs Clang++ | All vs rustc | 并发 vs Go (同模型) | 并发 vs Rust (OS线程) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for pid, pdata in platforms.items():
         pbs = pdata.get("benches", [])
@@ -713,8 +725,8 @@ def generate_multi_arch_summary(aggregated: dict) -> str:
                 return "—"
             return f"{st['geomean']:.3f}× ({st['wins']}/{st['compared']})"
         lines.append(
-            f"| `{pid}` | {_fmt_p('core_single_thread', 'c')} | {_fmt_p('core_single_thread', 'rust')} | "
-            f"{_fmt_p('full_suite', 'c')} | {_fmt_p('full_suite', 'rust')} | "
+            f"| `{pid}` | {_fmt_p('core_single_thread', 'c')} | {_fmt_p('core_single_thread', 'cpp')} | {_fmt_p('core_single_thread', 'rust')} | "
+            f"{_fmt_p('full_suite', 'c')} | {_fmt_p('full_suite', 'cpp')} | {_fmt_p('full_suite', 'rust')} | "
             f"{_fmt_p('concurrency_same_model', 'go')} | {_fmt_p('concurrency_cross_model', 'rust')} |"
         )
 
@@ -869,7 +881,7 @@ def _merge_shard_toolchains(
 ) -> dict[str, str | None]:
     """Merge per-shard toolchains, tolerating patch-only runner rollout drift."""
     ordered = sorted(shard_toolchains, key=lambda item: item[0])
-    keys: list[str] = ["clang", "rustc", "go"]
+    keys: list[str] = ["clang", "clang++", "rustc", "go"]
     for _, tc in ordered:
         for key in tc:
             if key not in keys:

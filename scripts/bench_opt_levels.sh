@@ -41,9 +41,11 @@ while [ "$#" -gt 0 ]; do
         --xu=*) PY+=(--xu "${1#*=}"); XU_OVERRIDE="${1#*=}"; HAS_XU=1 ;;
         --benches=*) PY+=(--benches "${1#*=}") ;;
         --no-clang) PY+=(--no-clang) ;;
+        --no-cxx) PY+=(--no-cxx) ;;
         --no-go) PY+=(--no-go) ;;
         --no-rustc) PY+=(--no-rustc) ;;
         --clang=*) PY+=(--clang "${1#*=}") ;;
+        --cxx=*) PY+=(--cxx "${1#*=}") ;;
         --go=*) PY+=(--go "${1#*=}") ;;
         --sample-ms=*) PY+=(--sample-ms "${1#*=}") ;;
         --curves-dir=*) PY+=(--curves-dir "${1#*=}") ;;
