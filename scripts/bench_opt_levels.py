@@ -48,6 +48,7 @@ from bench_crosslang import (  # noqa: E402
     cross_src,
     cxx_compile_argv,
     cxx_link_flags,
+    cxx_platform_flags,
     has_cargo_for,
     median,
     parse_benches,
@@ -251,7 +252,7 @@ def clang_compile_argv(clang: str, src: Path, opt: int, out: Path) -> list[str]:
 def clangxx_compile_argv(clangxx: str, src: Path, opt: int, out: Path) -> list[str]:
     argv = cxx_compile_argv(clangxx, src, [f"-O{opt}"], out)
     if argv is None:
-        return [clangxx, "-std=c++20", f"-O{opt}", "-o", str(out), str(src), *cxx_link_flags(src.stem)]
+        return [clangxx, "-std=c++20", f"-O{opt}", *cxx_platform_flags(), "-o", str(out), str(src), *cxx_link_flags(src.stem)]
     return argv
 
 
