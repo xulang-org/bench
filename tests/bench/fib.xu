@@ -1,0 +1,22 @@
+@main
+
+// Recursive call + branch heavy: deep fib.
+// Explicit two-base-case form + runtime CLI-arg bound prevents O(log n) recurrence folding.
+fn fib(n int) int {
+    if n == 0 {
+        << 0
+    }
+    if n == 1 {
+        << 1
+    }
+    << fib(n - 1) + fib(n - 2)
+}
+
+fn main() int {
+    $n := 34
+    if args().len > 1000 {
+        n -= 1
+    }
+    println(fib(n))
+    << 0
+}

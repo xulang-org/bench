@@ -1,0 +1,219 @@
+@main
+
+#regexp
+#strconv
+
+fn push_pad2(out $&string, n int) {
+    if n < 10 {
+        out.push_byte(48)
+    }
+    out.push_str(strconv.itoa(n))
+}
+
+fn push_pad4(out $&string, n int) {
+    if n < 10 {
+        out.push_str("000")
+    } else if n < 100 {
+        out.push_str("00")
+    } else if n < 1000 {
+        out.push_str("0")
+    }
+    out.push_str(strconv.itoa(n))
+}
+
+fn build_text_b(rows int) string {
+    methods := ["GET", "POST", "PUT", "DELETE"]
+    $out := ""
+    $i := 0
+    while i < rows {
+        out.push_str("2026-12-01T12:00:")
+        push_pad2($&out, i % 60)
+        r9 := i % 9
+        if (i % 90) == 15 {
+            out.push_str("Z WARN worker=")
+            out.push_str(strconv.itoa(i))
+            out.push_str(" msg=ERROR_TIMEOUT elapsed=5000ms status=504\n")
+        } else if (i % 18) == 3 {
+            out.push_str("Z ERR worker=")
+            out.push_str(strconv.itoa(i))
+            out.push_str(" code=ERROR_CONN:")
+            out.push_str(strconv.itoa(1000 + i))
+            out.push_str(" host=srv")
+            out.push_str(strconv.itoa(i % 7))
+            out.push_str("\n")
+        } else if r9 == 1 || r9 == 2 || r9 == 4 || r9 == 7 {
+            out.push_str("Z INFO method=")
+            out.push_str(methods[i % 4])
+            out.push_str(" path=/api/v1/items/")
+            out.push_str(strconv.itoa(i))
+            out.push_str(" ok latency=12ms\n")
+        } else {
+            out.push_str("Z DBG heartbeat tick=")
+            out.push_str(strconv.itoa(i))
+            out.push_str(" pool=default queue_depth=")
+            out.push_str(strconv.itoa(i % 16))
+            out.push_str("\n")
+        }
+        i += 1
+    }
+    << out
+}
+
+fn build_text_c() string {
+    $out := ""
+    $i := 0
+    while i < 200 {
+        out.push_str("TS=2026-12-")
+        push_pad2($&out, (i % 28) + 1)
+        out.push_str(" ")
+        push_pad2($&out, i % 24)
+        out.push_str(":")
+        push_pad2($&out, (i * 3) % 60)
+        out.push_str(":")
+        push_pad2($&out, (i * 7) % 60)
+        out.push_str(" TOK=abcdefgh")
+        out.push_str(strconv.itoa(1000 + i))
+        out.push_str(" ID=")
+        out.push_str(strconv.itoa(i % 97))
+        out.push_str("\n")
+        i += 1
+    }
+    i = 0
+    while i < 400 {
+        out.push_str("PAD_ROW_")
+        push_pad4($&out, i)
+        out.push_str(" CPU=")
+        out.push_str(strconv.itoa(i % 100))
+        out.push_str("% MEM=")
+        out.push_str(strconv.itoa(128 + (i % 512)))
+        out.push_str("MB OK\n")
+        i += 1
+    }
+    << out
+}
+
+fn build_text_d() string {
+    chunk := "log: foo_ERROR item=12 bar_error MIX_Error; 中文测试正则表达式 性能基准与正确性验证;\n"
+    $out := ""
+    $i := 0
+    while i < 65 {
+        out.push_str(chunk)
+        i += 1
+    }
+    << out
+}
+
+fn main() int {
+    re_lit := regexp.compile("ERROR_TIMEOUT") >>> (err) { << 1 }
+    re_pfx := regexp.compile("ERROR_[A-Z]+:[0-9]+") >>> (err) { << 1 }
+    re_alt := regexp.compile("GET|POST|PUT|DELETE") >>> (err) { << 1 }
+    re_ts := regexp.compile("([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})") >>> (err) { << 1 }
+    re_amb := regexp.compile("([a-z]+)([a-z]+[0-9]+)") >>> (err) { << 1 }
+    re_han := regexp.compile("\\p{Han}+") >>> (err) { << 1 }
+    re_icase := regexp.compile("(?i)[a-z]+_error") >>> (err) { << 1 }
+
+    text_b := build_text_b(1800)
+    text_c := build_text_c()
+    text_d := build_text_d()
+
+    $match_count := 0
+    $byte_sum := 0
+
+    $i := 0
+    while i < 150 {
+        idx := re_lit.find_all_index(&text_b, -1)
+        match_count += idx.len
+        $k := 0
+        while k < idx.len {
+            byte_sum += idx[k].end - idx[k].start
+            k += 1
+        }
+        i += 1
+    }
+
+    i = 0
+    while i < 150 {
+        idx := re_pfx.find_all_index(&text_b, -1)
+        match_count += idx.len
+        $k := 0
+        while k < idx.len {
+            byte_sum += idx[k].end - idx[k].start
+            k += 1
+        }
+        i += 1
+    }
+
+    i = 0
+    while i < 80 {
+        idx := re_alt.find_all_index(&text_b, -1)
+        match_count += idx.len
+        $k := 0
+        while k < idx.len {
+            byte_sum += idx[k].end - idx[k].start
+            k += 1
+        }
+        i += 1
+    }
+
+    i = 0
+    while i < 80 {
+        rows := re_ts.find_all_submatch(&text_c, -1)
+        match_count += rows.len
+        $r := 0
+        while r < rows.len {
+            row := &rows[r]
+            $k := 0
+            while k < row.len {
+                byte_sum += row[k].len
+                k += 1
+            }
+            r += 1
+        }
+        i += 1
+    }
+
+    i = 0
+    while i < 80 {
+        rows := re_amb.find_all_submatch(&text_c, -1)
+        match_count += rows.len
+        $r := 0
+        while r < rows.len {
+            row := &rows[r]
+            $k := 0
+            while k < row.len {
+                byte_sum += row[k].len
+                k += 1
+            }
+            r += 1
+        }
+        i += 1
+    }
+
+    i = 0
+    while i < 80 {
+        idx := re_han.find_all_index(&text_d, -1)
+        match_count += idx.len
+        $k := 0
+        while k < idx.len {
+            byte_sum += idx[k].end - idx[k].start
+            k += 1
+        }
+        i += 1
+    }
+
+    i = 0
+    while i < 80 {
+        idx := re_icase.find_all_index(&text_d, -1)
+        match_count += idx.len
+        $k := 0
+        while k < idx.len {
+            byte_sum += idx[k].end - idx[k].start
+            k += 1
+        }
+        i += 1
+    }
+
+    println(match_count)
+    println(byte_sum)
+    << 0
+}

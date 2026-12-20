@@ -1,0 +1,505 @@
+@main
+
+// SPEC 531.deepsjeng-inspired Chess Alpha-Beta search engine.
+// 64-square board, pseudo-legal move gen (P/N/B/R/Q/K + captures), MVV-LVA move ordering,
+// Alpha-Beta search (depth 4) + quiescence captures + Zobrist hash & 16,384-slot TT across 6 midgame positions.
+// Piece encoding: 0=empty; White: 1=P,2=N,3=B,4=R,5=Q,6=K; Black: -1=p,-2=n,-3=b,-4=r,-5=q,-6=k.
+
+struct ChessState {
+    pub board []int
+    pub zob []int     // 13 * 64 random 63-bit Zobrist keys (piece+6)*64 + sq
+    pub tt_key []int  // 16384
+    pub tt_val []int
+    pub tt_depth []int
+    pub tt_flag []int // 0=empty, 1=exact, 2=lower, 3=upper
+    pub tt_move []int
+    pub mv_buf []int  // 16 * 128 per-ply move buffer: packed (score<<16) | (from<<6) | to
+    pub pval []int    // abs piece values
+    pub nodes int
+    pub hash int
+}
+
+fn new_chess() ChessState {
+    $board := []int{}
+    $i := 0
+    while i < 64 { board.push(0)
+    i += 1 }
+    $zob := []int{}
+    $rng := 88776655
+    i = 0
+    while i < 13 * 64 {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        hi := rng
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        lo := rng
+        zob.push(((hi & 1073741823) << 31) | lo)
+        i += 1
+    }
+    tt_sz := 16384
+    $tt_key := []int{}
+    $tt_val := []int{}
+    $tt_depth := []int{}
+    $tt_flag := []int{}
+    $tt_move := []int{}
+    i = 0
+    while i < tt_sz {
+        tt_key.push(0)
+        tt_val.push(0)
+        tt_depth.push(-1)
+        tt_flag.push(0)
+        tt_move.push(0)
+        i += 1
+    }
+    $mv_buf := []int{}
+    i = 0
+    while i < 16 * 128 { mv_buf.push(0)
+    i += 1 }
+    $pval := []int{}
+    pval.push(0)
+    pval.push(100)
+    pval.push(320)
+    pval.push(330)
+    pval.push(500)
+    pval.push(900)
+    pval.push(20000)
+
+    << ChessState{
+        board: board, zob: zob,
+        tt_key: tt_key, tt_val: tt_val, tt_depth: tt_depth, tt_flag: tt_flag, tt_move: tt_move,
+        mv_buf: mv_buf, pval: pval, nodes: 0, hash: 0
+    }
+}
+
+fn eval_board(cs &ChessState, stm int) int {
+    $sc := 0
+    $sq := 0
+    while sq < 64 {
+        p := cs.board[sq]
+        if p != 0 {
+            r := sq >> 3
+            f := sq & 7
+            $cr := r
+            if cr > 3 { cr = 7 - cr }
+            $cf := f
+            if cf > 3 { cf = 7 - cf }
+            center := (cr + cf) * 4
+            if p > 0 {
+                sc += cs.pval[p] + center
+                if p == 1 { sc += (7 - r) * 5 }
+            } else {
+                ap := 0 - p
+                sc -= (cs.pval[ap] + center)
+                if ap == 1 { sc -= r * 5 }
+            }
+        }
+        sq += 1
+    }
+    << sc * stm
+}
+
+fn gen_moves(cs $&ChessState, ply int, stm int, caps_only int, tt_mv int) int {
+    base := ply * 128
+    $cnt := 0
+    $sq := 0
+    while sq < 64 {
+        p := cs.board[sq]
+        if (stm == 1 && p > 0) || (stm == -1 && p < 0) {
+            ap := p * stm
+            r := sq >> 3
+            f := sq & 7
+            if ap == 1 {
+                // Pawn (white moves r-1, black moves r+1)
+                $dr := -1
+                if stm == -1 { dr = 1 }
+                nr := r + dr
+                if nr >= 0 && nr < 8 {
+                    if caps_only == 0 {
+                        tsq := nr * 8 + f
+                        if cs.board[tsq] == 0 {
+                            $sc := 10
+                            if nr == 0 || nr == 7 { sc = 800 }
+                            mv := (sq << 6) | tsq
+                            if mv == tt_mv { sc += 10000 }
+                            cs.mv_buf[base + cnt] = (sc << 16) | mv
+                            cnt += 1
+                            // Double push
+                            if ((stm == 1 && r == 6) || (stm == -1 && r == 1)) {
+                                tsq2 := (r + dr * 2) * 8 + f
+                                if cs.board[tsq2] == 0 {
+                                    mv2 := (sq << 6) | tsq2
+                                    $sc2 := 15
+                                    if mv2 == tt_mv { sc2 += 10000 }
+                                    cs.mv_buf[base + cnt] = (sc2 << 16) | mv2
+                                    cnt += 1
+                                }
+                            }
+                        }
+                    }
+                    // Captures
+                    $df := -1
+                    while df <= 1 {
+                        nf := f + df
+                        if nf >= 0 && nf < 8 {
+                            tsq := nr * 8 + nf
+                            tp := cs.board[tsq]
+                            if tp * stm < 0 {
+                                atp := tp * (0 - stm)
+                                $sc := 1000 + cs.pval[atp] - 10
+                                mv := (sq << 6) | tsq
+                                if mv == tt_mv { sc += 10000 }
+                                cs.mv_buf[base + cnt] = (sc << 16) | mv
+                                cnt += 1
+                            }
+                        }
+                        df += 2
+                    }
+                }
+            } else if ap == 2 {
+                // Knight
+                $k := 0
+                while k < 8 {
+                    $dr := 0
+                    $df := 0
+                    if k == 0 { dr = -2
+                    df = -1 } else if k == 1 { dr = -2
+                    df = 1 }
+                    else if k == 2 { dr = -1
+                    df = -2 } else if k == 3 { dr = -1
+                    df = 2 }
+                    else if k == 4 { dr = 1
+                    df = -2 } else if k == 5 { dr = 1
+                    df = 2 }
+                    else if k == 6 { dr = 2
+                    df = -1 } else { dr = 2
+                    df = 1 }
+                    nr := r + dr
+                    nf := f + df
+                    if nr >= 0 && nr < 8 && nf >= 0 && nf < 8 {
+                        tsq := nr * 8 + nf
+                        tp := cs.board[tsq]
+                        if tp == 0 && caps_only == 0 {
+                            $sc := 25
+                            mv := (sq << 6) | tsq
+                            if mv == tt_mv { sc += 10000 }
+                            cs.mv_buf[base + cnt] = (sc << 16) | mv
+                            cnt += 1
+                        } else if tp * stm < 0 {
+                            atp := tp * (0 - stm)
+                            $sc := 1000 + cs.pval[atp] - 32
+                            mv := (sq << 6) | tsq
+                            if mv == tt_mv { sc += 10000 }
+                            cs.mv_buf[base + cnt] = (sc << 16) | mv
+                            cnt += 1
+                        }
+                    }
+                    k += 1
+                }
+            } else if ap == 6 {
+                // King
+                $dr := -1
+                while dr <= 1 {
+                    $df := -1
+                    while df <= 1 {
+                        if dr != 0 || df != 0 {
+                            nr := r + dr
+                            nf := f + df
+                            if nr >= 0 && nr < 8 && nf >= 0 && nf < 8 {
+                                tsq := nr * 8 + nf
+                                tp := cs.board[tsq]
+                                if tp == 0 && caps_only == 0 {
+                                    $sc := 5
+                                    mv := (sq << 6) | tsq
+                                    if mv == tt_mv { sc += 10000 }
+                                    cs.mv_buf[base + cnt] = (sc << 16) | mv
+                                    cnt += 1
+                                } else if tp * stm < 0 {
+                                    atp := tp * (0 - stm)
+                                    $sc := 1000 + cs.pval[atp] - 200
+                                    mv := (sq << 6) | tsq
+                                    if mv == tt_mv { sc += 10000 }
+                                    cs.mv_buf[base + cnt] = (sc << 16) | mv
+                                    cnt += 1
+                                }
+                            }
+                        }
+                        df += 1
+                    }
+                    dr += 1
+                }
+            } else {
+                // Sliding B(3), R(4), Q(5)
+                $d_beg := 0
+                $d_end := 8
+                if ap == 3 { d_beg = 4
+                d_end = 8 } else if ap == 4 { d_beg = 0
+                d_end = 4 }
+                $d := d_beg
+                while d < d_end {
+                    $dr := 0
+                    $df := 0
+                    if d == 0 { dr = -1
+                    df = 0 } else if d == 1 { dr = 1
+                    df = 0 }
+                    else if d == 2 { dr = 0
+                    df = -1 } else if d == 3 { dr = 0
+                    df = 1 }
+                    else if d == 4 { dr = -1
+                    df = -1 } else if d == 5 { dr = -1
+                    df = 1 }
+                    else if d == 6 { dr = 1
+                    df = -1 } else { dr = 1
+                    df = 1 }
+                    $nr := r + dr
+                    $nf := f + df
+                    while nr >= 0 && nr < 8 && nf >= 0 && nf < 8 {
+                        tsq := nr * 8 + nf
+                        tp := cs.board[tsq]
+                        if tp == 0 {
+                            if caps_only == 0 {
+                                $sc := 20
+                                mv := (sq << 6) | tsq
+                                if mv == tt_mv { sc += 10000 }
+                                cs.mv_buf[base + cnt] = (sc << 16) | mv
+                                cnt += 1
+                            }
+                            nr += dr
+                            nf += df
+                        } else {
+                            if tp * stm < 0 {
+                                atp := tp * (0 - stm)
+                                $sc := 1000 + cs.pval[atp] - ap * 10
+                                mv := (sq << 6) | tsq
+                                if mv == tt_mv { sc += 10000 }
+                                cs.mv_buf[base + cnt] = (sc << 16) | mv
+                                cnt += 1
+                            }
+                            <-
+                        }
+                    }
+                    d += 1
+                }
+            }
+        }
+        sq += 1
+    }
+    << cnt
+}
+
+fn qsearch(cs $&ChessState, ply int, alpha_in int, beta int, stm int) int {
+    cs.nodes += 1
+    stand_pat := eval_board(cs, stm)
+    if stand_pat >= beta { << beta }
+    $alpha := alpha_in
+    if stand_pat > alpha { alpha = stand_pat }
+    if ply >= 12 { << alpha }
+
+    cnt := gen_moves(cs, ply, stm, 1, 0)
+    base := ply * 128
+    $i := 0
+    while i < cnt {
+        // Pick highest scored remaining move
+        $best_j := i
+        $best_s := cs.mv_buf[base + i]
+        $j := i + 1
+        while j < cnt {
+            if cs.mv_buf[base + j] > best_s {
+                best_s = cs.mv_buf[base + j]
+                best_j = j
+            }
+            j += 1
+        }
+        cs.mv_buf[base + best_j] = cs.mv_buf[base + i]
+        cs.mv_buf[base + i] = best_s
+
+        mv := best_s & 4095
+        from_sq := mv >> 6
+        to_sq := mv & 63
+        mover := cs.board[from_sq]
+        cap := cs.board[to_sq]
+        if cap == 6 || cap == -6 { << 19000 - ply }
+
+        old_h := cs.hash
+        $new_p := mover
+        if (mover == 1 && (to_sq >> 3) == 0) || (mover == -1 && (to_sq >> 3) == 7) {
+            new_p = 5 * stm
+        }
+        cs.board[from_sq] = 0
+        cs.board[to_sq] = new_p
+        cs.hash = old_h ^ cs.zob[(mover + 6) * 64 + from_sq] ^ cs.zob[(cap + 6) * 64 + to_sq] ^ cs.zob[(new_p + 6) * 64 + to_sq]
+
+        score := 0 - qsearch(cs, ply + 1, 0 - beta, 0 - alpha, 0 - stm)
+
+        cs.board[from_sq] = mover
+        cs.board[to_sq] = cap
+        cs.hash = old_h
+
+        if score >= beta { << beta }
+        if score > alpha { alpha = score }
+        i += 1
+    }
+    << alpha
+}
+
+fn alphabeta(cs $&ChessState, ply int, depth int, alpha_in int, beta_in int, stm int) int {
+    if depth <= 0 {
+        << qsearch(cs, ply, alpha_in, beta_in, stm)
+    }
+    cs.nodes += 1
+
+    $alpha := alpha_in
+    $beta := beta_in
+    orig_alpha := alpha
+    key := cs.hash ^ (stm + 2)
+    idx := key & 16383
+    $tt_mv := 0
+    if cs.tt_flag[idx] != 0 && cs.tt_key[idx] == key {
+        tt_mv = cs.tt_move[idx]
+        if cs.tt_depth[idx] >= depth {
+            tv := cs.tt_val[idx]
+            tf := cs.tt_flag[idx]
+            if tf == 1 { << tv }
+            if tf == 2 && tv > alpha { alpha = tv }
+            if tf == 3 && tv < beta { beta = tv }
+            if alpha >= beta { << tv }
+        }
+    }
+
+    cnt := gen_moves(cs, ply, stm, 0, tt_mv)
+    if cnt == 0 { << 0 }
+    base := ply * 128
+
+    $best_val := -50000
+    $best_mv := 0
+    $i := 0
+    while i < cnt {
+        $best_j := i
+        $best_s := cs.mv_buf[base + i]
+        $j := i + 1
+        while j < cnt {
+            if cs.mv_buf[base + j] > best_s {
+                best_s = cs.mv_buf[base + j]
+                best_j = j
+            }
+            j += 1
+        }
+        cs.mv_buf[base + best_j] = cs.mv_buf[base + i]
+        cs.mv_buf[base + i] = best_s
+
+        mv := best_s & 4095
+        from_sq := mv >> 6
+        to_sq := mv & 63
+        mover := cs.board[from_sq]
+        cap := cs.board[to_sq]
+
+        if cap == 6 || cap == -6 {
+            << 19000 - ply
+        }
+
+        old_h := cs.hash
+        $new_p := mover
+        if (mover == 1 && (to_sq >> 3) == 0) || (mover == -1 && (to_sq >> 3) == 7) {
+            new_p = 5 * stm
+        }
+        cs.board[from_sq] = 0
+        cs.board[to_sq] = new_p
+        cs.hash = old_h ^ cs.zob[(mover + 6) * 64 + from_sq] ^ cs.zob[(cap + 6) * 64 + to_sq] ^ cs.zob[(new_p + 6) * 64 + to_sq]
+
+        score := 0 - alphabeta(cs, ply + 1, depth - 1, 0 - beta, 0 - alpha, 0 - stm)
+
+        cs.board[from_sq] = mover
+        cs.board[to_sq] = cap
+        cs.hash = old_h
+
+        if score > best_val {
+            best_val = score
+            best_mv = mv
+        }
+        if score > alpha { alpha = score }
+        if alpha >= beta { <- }
+        i += 1
+    }
+
+    $flag := 1
+    if best_val <= orig_alpha { flag = 3 } else if best_val >= beta { flag = 2 }
+    cs.tt_key[idx] = key
+    cs.tt_val[idx] = best_val
+    cs.tt_depth[idx] = depth
+    cs.tt_flag[idx] = flag
+    cs.tt_move[idx] = best_mv
+    << best_val
+}
+
+fn setup_position(cs $&ChessState, pos_id int) {
+    $i := 0
+    while i < 64 { cs.board[i] = 0
+    i += 1 }
+    // Place kings
+    cs.board[60] = 6
+    cs.board[4] = -6
+    // Place deterministic midgame material based on pos_id
+    $rng := 1000003 + pos_id * 97777
+    // White & black rooks, queens, bishops, knights
+    $w_pcs := []int{}
+    w_pcs.push(4)
+    w_pcs.push(4)
+    w_pcs.push(5)
+    w_pcs.push(3)
+    w_pcs.push(2)
+    $k := 0
+    while k < 5 {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        $wsq := 32 + (rng % 32)
+        while cs.board[wsq] != 0 { wsq = 32 + ((wsq + 1) % 32) }
+        cs.board[wsq] = w_pcs[k]
+
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        $bsq := rng % 32
+        while cs.board[bsq] != 0 { bsq = (bsq + 1) % 32 }
+        cs.board[bsq] = 0 - w_pcs[k]
+        k += 1
+    }
+    // 5 pawns each on ranks 2..5
+    k = 0
+    while k < 5 {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        $wsq := 32 + (rng % 24)
+        while cs.board[wsq] != 0 { wsq = 32 + ((wsq + 1) % 24) }
+        cs.board[wsq] = 1
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        $bsq := 8 + (rng % 24)
+        while cs.board[bsq] != 0 { bsq = 8 + ((bsq + 1) % 24) }
+        cs.board[bsq] = -1
+        k += 1
+    }
+    $h := 0
+    i = 0
+    while i < 64 {
+        p := cs.board[i]
+        h = h ^ cs.zob[(p + 6) * 64 + i]
+        i += 1
+    }
+    cs.hash = h
+}
+
+fn main() int {
+    mod_v := 1000000007
+    $cs := new_chess()
+    $ck := 0
+    $pos := 0
+    while pos < 6 {
+        // Clear TT per position
+        $i := 0
+        while i < 16384 { cs.tt_flag[i] = 0
+        i += 1 }
+        setup_position($&cs, pos)
+        score := alphabeta($&cs, 0, 4, -40000, 40000, 1)
+        idx := cs.hash ^ 3
+        best_mv := cs.tt_move[idx & 16383]
+        ck = (ck * 31 + (score + 50000) * 17 + best_mv) % mod_v
+        pos += 1
+    }
+
+    println(cs.nodes)
+    println(ck)
+    << 0
+}

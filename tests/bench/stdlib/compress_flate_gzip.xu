@@ -1,0 +1,63 @@
+@main
+
+#compress/flate
+#compress/gzip
+#strconv
+
+fn build_corpus(lines int) string {
+    $out := ""
+    $i := 0
+    while i < lines {
+        s := strconv.itoa(i)
+        code := strconv.itoa(200 + (i % 5) * 100)
+        lat := strconv.itoa((i * 37 + 11) % 900)
+        out.push_str("2026-11-28T12:00:00Z service=api-gateway route=/v1/orders/")
+        out.push_str(s)
+        out.push_str(" status=")
+        out.push_str(code)
+        out.push_str(" latency_ms=")
+        out.push_str(lat)
+        out.push_str(" msg=\"ok request processed cleanly\"\n")
+        i += 1
+    }
+    << out
+}
+
+fn main() int {
+    payload := build_corpus(32)
+    $total := 0
+    $i := 0
+    while i < 20 {
+        def := flate.deflate(&payload)
+        inf := flate.inflate(&def) >>> (err) {
+            println("inflate")
+            << 1
+        }
+
+        $gw := gzip.new_writer()
+        gw.set_os(gzip.OS_UNIX)
+        gw.set_mtime(1700000000)
+        gw.set_name("bench.log")
+        written := gw.write(&payload) >>> (err) {
+            println("gz_write")
+            << 1
+        }
+        closed := gw.close()
+        gz := gw.bytes()
+        gz_len := gz.len
+
+        $gr := gzip.new_reader(gz)
+        plain := gr.read_all() >>> (err) {
+            println("gz_read")
+            << 1
+        }
+
+        total += def.len + inf.len + gz_len + plain.len + written + closed
+        if inf.len > 0 && plain.len > 0 {
+            total += (inf[0] & 255) + (plain[plain.len - 1] & 255)
+        }
+        i += 1
+    }
+    println(total)
+    << 0
+}

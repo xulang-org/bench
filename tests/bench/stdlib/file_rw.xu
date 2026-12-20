@@ -1,0 +1,94 @@
+@main
+
+#os
+#path/filepath as fp
+
+fn checksum(s string) int {
+    $sum := 0
+    $i := 0
+    while i < s.len {
+        sum += s[i]
+        i += 1
+    }
+    << sum
+}
+
+fn main() int {
+    dir := os.mkdir_temp("", "xu-stdlib-rw-") >>> (err) {
+        println("m")
+        << 1
+    }
+    dir_copy := dir + ""
+    $path_parts := []string{}
+    path_parts.push(dir_copy)
+    path_parts.push("payload.bin")
+    file := fp.join(path_parts)
+    file2 := file + ".fd"
+    file2_create := file2 + ""
+
+    $payload := "abcdefghijklmnopqrstuvwxyz0123456789abcdef"
+    $i := 0
+    $total := 0
+    while i < 32 {
+        os.write(file, payload) >>> (err) {
+            println("w")
+            << 1
+        }
+        payload = payload + "0123456789"
+        i += 1
+    }
+    while i < 256 {
+        os.write(file, payload) >>> (err) {
+            println("w")
+            << 1
+        }
+        i += 1
+    }
+
+    i = 0
+    while i < 256 {
+        data := os.read(file) >>> (err) {
+            println("r")
+            << 1
+        }
+        total += data.len + checksum(data)
+        i += 1
+    }
+
+    $f := os.create(file2_create) >>> (err) {
+        println("c")
+        << 1
+    }
+    i = 0
+    while i < 128 {
+        n := f.write(payload) >>> (err) {
+            println("f")
+            << 1
+        }
+        total += n
+        i += 1
+    }
+    f.close() >>> (err) {
+        println("x")
+        << 1
+    }
+
+    i = 0
+    while i < 16 {
+        got := os.read(file2) >>> (err) {
+            println("q")
+            << 1
+        }
+        if got.len == 0 {
+            i = 16
+            <-
+        }
+        total += got.len + checksum(got)
+        i += 1
+    }
+
+    os.remove_all(dir + "")
+
+    println(total)
+    << 0
+}

@@ -1,0 +1,19 @@
+@main
+
+// Tight integer loop: arithmetic + loop overhead.
+// Runtime CLI-arg bound prevents closed-form periodic loop folding.
+fn main() int {
+    $limit := 50000000
+    argc := args().len
+    if argc > 1000 {
+        limit -= argc
+    }
+    $s := 0
+    $i := 0
+    while i < limit {
+        s += i & 1023
+        i += 1
+    }
+    println(s)
+    << 0
+}

@@ -1,0 +1,61 @@
+@main
+
+#crypto/aes
+#encoding/hex
+
+// Hardware-accelerated #crypto/aes stdlib benchmark (AES-NI / ARMv8 Crypto when available).
+// Cross-language pure-software AES comparisons live in tests/bench/aes{128,192,256}_*.xu.
+// Prints deterministic FIPS-197 outputs only (no host-dependent hw_accel flag).
+
+fn run_block_chain(key_hex string, decrypt bool) string {
+    key := hex.decode_string(key_hex) >>> (err) {
+        << "err"
+    }
+    c := aes.new_cipher(&key) >>> (err) {
+        << "err"
+    }
+    $block := hex.decode_string("00112233445566778899aabbccddeeff") >>> (err) {
+        << "err"
+    }
+    for _ in 0:100000 {
+        if decrypt {
+            block = c.decrypt(&block) >>> (err) {
+                << "err"
+            }
+        } else {
+            block = c.encrypt(&block) >>> (err) {
+                << "err"
+            }
+        }
+    }
+    << hex.encode_to_string(block)
+}
+
+fn run_key_setup(key_len int) int {
+    $key := make_string(key_len)
+    for j in 0:key.len {
+        key[j] = j
+    }
+    $checksum := 0
+    for i in 0:10000 {
+        key[0] = i & 255
+        c := aes.new_cipher(&key) >>> (err) {
+            << -1
+        }
+        checksum = checksum + c.rk[c.rk.len - 16 + (i & 15)]
+    }
+    << checksum
+}
+
+fn main() int {
+    println(run_block_chain("000102030405060708090a0b0c0d0e0f", false))
+    println(run_block_chain("000102030405060708090a0b0c0d0e0f", true))
+    println(run_key_setup(16))
+    println(run_block_chain("000102030405060708090a0b0c0d0e0f1011121314151617", false))
+    println(run_block_chain("000102030405060708090a0b0c0d0e0f1011121314151617", true))
+    println(run_key_setup(24))
+    println(run_block_chain("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", false))
+    println(run_block_chain("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", true))
+    println(run_key_setup(32))
+    << 0
+}

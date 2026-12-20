@@ -1,0 +1,199 @@
+@main
+
+#math
+
+// 2D D2Q9 BGK Lattice Boltzmann fluid dynamics (tau = 0.8) on a 64x64 lid-driven cavity
+// with an internal circular obstacle across 140 time steps using purely algebraic float64 ops.
+
+fn main() int {
+    mod_v := 1000000007
+    nx := 64
+    ny := 64
+    nc := nx * ny
+    steps := 140
+    omega := 1.0 / 0.8
+    u_lid := 0.08
+
+    // D2Q9 lattice directions
+    $cx := []int{}
+    cx.push(0)
+    cx.push(1)
+    cx.push(0)
+    cx.push(-1)
+    cx.push(0)
+    cx.push(1)
+    cx.push(-1)
+    cx.push(-1)
+    cx.push(1)
+    $cy := []int{}
+    cy.push(0)
+    cy.push(0)
+    cy.push(1)
+    cy.push(0)
+    cy.push(-1)
+    cy.push(1)
+    cy.push(1)
+    cy.push(-1)
+    cy.push(-1)
+    $cx_f := []f64{}
+    $cy_f := []f64{}
+    $ci_f := 0
+    while ci_f < 9 {
+        cx_f.push(f64(cx[ci_f]))
+        cy_f.push(f64(cy[ci_f]))
+        ci_f += 1
+    }
+    $opp := []int{}
+    opp.push(0)
+    opp.push(3)
+    opp.push(4)
+    opp.push(1)
+    opp.push(2)
+    opp.push(7)
+    opp.push(8)
+    opp.push(5)
+    opp.push(6)
+
+    $wt := []f64{}
+    wt.push(4.0 / 9.0)
+    wt.push(1.0 / 9.0)
+    wt.push(1.0 / 9.0)
+    wt.push(1.0 / 9.0)
+    wt.push(1.0 / 9.0)
+    wt.push(1.0 / 36.0)
+    wt.push(1.0 / 36.0)
+    wt.push(1.0 / 36.0)
+    wt.push(1.0 / 36.0)
+
+    $solid := []int{}
+    $f := []f64{}
+    $f_next := []f64{}
+    $ux_arr := []f64{}
+    $uy_arr := []f64{}
+
+    $y := 0
+    while y < ny {
+        $x := 0
+        while x < nx {
+            $is_s := 0
+            if x == 0 || x == nx - 1 || y == 0 || y == ny - 1 {
+                is_s = 1
+            }
+            dx := x - 24
+            dy := y - 28
+            if dx * dx + dy * dy <= 36 {
+                is_s = 1
+            }
+            solid.push(is_s)
+            ux_arr.push(0.0)
+            uy_arr.push(0.0)
+            $d := 0
+            while d < 9 {
+                f.push(wt[d])
+                f_next.push(wt[d])
+                d += 1
+            }
+            x += 1
+        }
+        y += 1
+    }
+
+    $step := 0
+    while step < steps {
+        // Collision + streaming
+        $idx := 0
+        $yi := 0
+        while yi < ny {
+            $xi := 0
+            while xi < nx {
+                if solid[idx] == 0 {
+                    $rho := 0.0
+                    $ux := 0.0
+                    $uy := 0.0
+                    base := idx * 9
+                    $d := 0
+                    while d < 9 {
+                        fv := f[base + d]
+                        rho += fv
+                        ux += fv * cx_f[d]
+                        uy += fv * cy_f[d]
+                        d += 1
+                    }
+                    inv_rho := 1.0 / rho
+                    ux = ux * inv_rho
+                    uy = uy * inv_rho
+                    ux_arr[idx] = ux
+                    uy_arr[idx] = uy
+                    u2 := ux * ux + uy * uy
+
+                    d = 0
+                    while d < 9 {
+                        cu := ux * cx_f[d] + uy * cy_f[d]
+                        feq := wt[d] * rho * (1.0 + 3.0 * cu + 4.5 * cu * cu - 1.5 * u2)
+                        fout := f[base + d] * (1.0 - omega) + feq * omega
+                        nx_i := xi + cx[d]
+                        ny_i := yi + cy[d]
+                        n_idx := ny_i * nx + nx_i
+                        if solid[n_idx] == 1 {
+                            f_next[base + opp[d]] = fout
+                        } else {
+                            f_next[n_idx * 9 + d] = fout
+                        }
+                        d += 1
+                    }
+                }
+                idx += 1
+                xi += 1
+            }
+            yi += 1
+        }
+
+        // Top moving lid bounce-back forcing at y = ny - 2 -> solid top wall y = ny - 1
+        y_top := ny - 2
+        $xi := 1
+        while xi < nx - 1 {
+            c_idx := y_top * nx + xi
+            if solid[c_idx] == 0 {
+                // Inject horizontal momentum into downward-reflected distributions
+                base := c_idx * 9
+                f_next[base + 7] -= 6.0 * (1.0 / 36.0) * u_lid
+                f_next[base + 8] += 6.0 * (1.0 / 36.0) * u_lid
+            }
+            xi += 1
+        }
+
+        // Swap buffers
+        $k := 0
+        total_f := nc * 9
+        while k < total_f {
+            f[k] = f_next[k]
+            k += 1
+        }
+        step += 1
+    }
+
+    // Integrate total kinetic energy and velocity magnitude hash over interior fluid cells
+    $ke_sum := 0.0
+    $mom_sum := 0.0
+    $yi := 1
+    while yi < ny - 1 {
+        $xi := 1
+        while xi < nx - 1 {
+            idx := yi * nx + xi
+            if solid[idx] == 0 {
+                ux := ux_arr[idx]
+                uy := uy_arr[idx]
+                ke_sum += ux * ux + uy * uy
+                mom_sum += ux + math.abs(uy)
+            }
+            xi += 1
+        }
+        yi += 1
+    }
+
+    q1 := math.floor(ke_sum * 1000000.0 + 0.5)
+    q2 := math.floor(mom_sum * 100000.0 + 0.5)
+    println(int(q1))
+    println(int(q2))
+    << 0
+}

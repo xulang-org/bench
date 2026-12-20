@@ -1,0 +1,25 @@
+
+# Local records and generated artifacts
+/docs/
+/reports/
+/notes/
+/tmp/
+/build/
+/tests/bench/cross/cargo_regex/target/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+*.exe
+*.o
+*.a
+*.bin
+*.log
+*.provenance
+*.curves/
+.env
+.env.*
+!.env.example
+
+# Machine-local agent instructions
+/AGENTS.md

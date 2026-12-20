@@ -1,0 +1,624 @@
+name: Cross-Language Benchmark
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Benchmark mode: quick or full'
+        required: true
+        default: 'full'
+        type: choice
+        options:
+          - full
+          - quick
+      benches:
+        description: 'Specific benchmarks to run (comma-separated, empty for all in mode)'
+        required: false
+        default: ''
+      shards:
+        description: 'Sharding strategy: auto (wall-clock optimal 20-job split) or 1 (unsharded)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - '1'
+      xu_ref:
+        description: 'Xu commit or ref to rebuild and benchmark'
+        required: false
+        default: 'main'
+      seed_version:
+        description: 'Published SDK seed tag; empty selects the latest published SDK'
+        required: false
+        default: ''
+      macos_arm64_image:
+        description: 'Official ARM64 runner image (xcode-27 is a preview fallback)'
+        required: true
+        default: 'macos-latest'
+        type: choice
+        options:
+          - macos-latest
+          - macos-15
+          - macos-26
+          - xcode-27
+      force_rebuild:
+        description: 'Force rebuilding Xu from source even when a verified official Release matches xu_commit'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  PYTHONIOENCODING: utf-8
+  XU_CI_LANE: product
+  XU_BOUNDARY_CI: '1'
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve-xu:
+    name: Resolve Xu commit & shard plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      prebuilt_tag: ${{ steps.prebuilt.outputs.prebuilt_tag }}
+      build_matrix: ${{ steps.plan.outputs.build_matrix }}
+      bench_matrix: ${{ steps.plan.outputs.bench_matrix }}
+      platform_shards: ${{ steps.plan.outputs.platform_shards }}
+      expect_full_registry: ${{ steps.plan.outputs.expect_full_registry }}
+    steps:
+      - name: Checkout bench suite
+        uses: actions/checkout@v6
+        with:
+          path: bench
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Resolve the requested Xu ref
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XU_REF: ${{ github.event.inputs.xu_ref || 'main' }}
+        run: |
+          SHA=$(gh api "repos/xulang-org/xu/commits/$XU_REF" --jq .sha)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Xu source commit: $SHA"
+
+      - name: Checkout selected Xu source for release provenance probe
+        if: inputs.force_rebuild != true
+        uses: actions/checkout@v6
+        with:
+          repository: xulang-org/xu
+          path: xu
+          ref: ${{ steps.resolve.outputs.sha }}
+          fetch-depth: 1
+
+      - name: Probe verified prebuilt Xu release
+        id: prebuilt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild == true && '1' || '' }}
+          XU_COMMIT: ${{ steps.resolve.outputs.sha }}
+        run: |
+          if [ -n "$FORCE_REBUILD" ]; then
+            echo "prebuilt_tag=" >> "$GITHUB_OUTPUT"
+            echo "Prebuilt reuse skipped (force_rebuild=true)"
+            exit 0
+          fi
+          python3 bench/scripts/resolve_prebuilt_xu.py \
+            --probe \
+            --xu-repo xulang-org/xu \
+            --xu-commit "$XU_COMMIT" \
+            --xu-root xu \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Plan dynamic build and shard matrices
+        id: plan
+        env:
+          INPUT_MODE: ${{ github.event.inputs.mode || 'full' }}
+          INPUT_BENCHES: ${{ github.event.inputs.benches }}
+          INPUT_SHARDS: ${{ github.event.inputs.shards || 'auto' }}
+          MACOS_ARM64_IMAGE: ${{ github.event.inputs.macos_arm64_image || 'macos-latest' }}
+        run: |
+          python3 bench/scripts/format_summary.py \
+            --plan-ci-matrix \
+            --mode "$INPUT_MODE" \
+            --benches "$INPUT_BENCHES" \
+            --shards "$INPUT_SHARDS" \
+            --macos-arm64-image "$MACOS_ARM64_IMAGE" \
+            --github-output "$GITHUB_OUTPUT"
+
+  build-xu:
+    needs: resolve-xu
+    if: needs.resolve-xu.outputs.prebuilt_tag == ''
+    name: Build Xu (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.resolve-xu.outputs.build_matrix) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: bench
+
+    steps:
+      - name: Checkout bench suite
+        uses: actions/checkout@v6
+        with:
+          path: bench
+
+      - name: Checkout Xu compiler
+        uses: actions/checkout@v6
+        with:
+          repository: xulang-org/xu
+          path: xu
+          ref: ${{ needs.resolve-xu.outputs.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Ensure Clang is available (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v clang >/dev/null; then
+            if [ -x ../xu/scripts/install_ubuntu_ci_packages.sh ]; then
+              ../xu/scripts/install_ubuntu_ci_packages.sh clang
+            else
+              sudo apt-get update
+              sudo apt-get install -y clang
+            fi
+          fi
+          clang --version
+
+      - name: Rebuild the selected Xu commit from a published hosted seed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XU_SDK_SEED_VERSION: ${{ github.event.inputs.seed_version }}
+          XU_BENCH_TARGET: ${{ matrix.target }}
+        run: |
+          EXE=xu
+          if [[ "$XU_BENCH_TARGET" == windows-* ]]; then EXE=xu.exe; fi
+          mkdir -p ../bench-compiler
+          cd ../xu
+          for ATTEMPT in 1 2 3; do
+            if python3 scripts/restore_product_seed.py --target "$XU_BENCH_TARGET" --destination "bin/$EXE"; then
+              break
+            fi
+            if [ "$ATTEMPT" = 3 ]; then exit 1; fi
+            echo "Verified SDK seed download failed; retrying after a transient network error"
+            sleep 10
+          done
+          XU_SKIP_CROSS=1 scripts/build_hosted_chain.sh --candidate-only "bin/$EXE" "../bench-compiler/$EXE"
+          python3 scripts/check_release_identity.py --xu "../bench-compiler/$EXE" --require-cli
+          python3 scripts/check_bootstrap_xu_boundary.py --ci --strict-freeze --json > ../bench-compiler/source-boundary.json
+          CLOSURE=$(python3 -c 'import json; print(json.load(open("../bench-compiler/source-boundary.json"))["source_manifest"]["closure_sha256"])')
+          python3 scripts/verify_product_provenance.py "../bench-compiler/$EXE" --source-closure-sha256 "$CLOSURE"
+          cd ../bench
+          XU_BIN="../bench-compiler/$EXE"
+          "$XU_BIN" --version
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          target = os.environ['XU_BENCH_TARGET']
+          compiler = Path('../bench-compiler') / ('xu.exe' if target.startswith('windows-') else 'xu')
+          provenance = dict(line.split('=', 1) for line in Path(str(compiler) + '.provenance').read_text().splitlines() if '=' in line)
+          identity = {
+              'xu_commit': subprocess.check_output(['git', '-C', '../xu', 'rev-parse', 'HEAD'], text=True).strip(),
+              'bench_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+              'xu_version': Path('../xu/VERSION').read_text().strip(),
+              'target': target,
+              'compiler_sha256': hashlib.sha256(compiler.read_bytes()).hexdigest(),
+              'source_closure_sha256': provenance['source_closure_sha256'],
+              'seed_sha256': provenance['seed_sha256'],
+              'fixed_point_pair': provenance['fixed_point_pair'],
+          }
+          Path('../bench-compiler/compiler-identity.json').write_text(json.dumps(identity, indent=2) + '\n', encoding='utf-8')
+          print(json.dumps(identity, indent=2))
+          PY
+
+      - name: Upload verified Xu compiler artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xu-compiler-${{ matrix.platform_id }}
+          path: bench-compiler
+          retention-days: 1
+          if-no-files-found: error
+
+  benchmark:
+    needs: [resolve-xu, build-xu]
+    if: always() && !cancelled() && needs.resolve-xu.result == 'success' && (needs.build-xu.result == 'success' || needs.build-xu.result == 'skipped')
+    name: ${{ matrix.job_name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.resolve-xu.outputs.bench_matrix) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: bench
+
+    steps:
+      - name: Checkout bench suite
+        uses: actions/checkout@v6
+        with:
+          path: bench
+
+      - name: Checkout Xu compiler
+        uses: actions/checkout@v6
+        with:
+          repository: xulang-org/xu
+          path: xu
+          ref: ${{ needs.resolve-xu.outputs.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Ensure Clang is available (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v clang >/dev/null || ! command -v clang++ >/dev/null; then
+            if [ -x ../xu/scripts/install_ubuntu_ci_packages.sh ]; then
+              ../xu/scripts/install_ubuntu_ci_packages.sh clang
+            else
+              sudo apt-get update
+              sudo apt-get install -y clang
+            fi
+          fi
+          clang --version
+          clang++ --version
+
+      - name: Verify Clang++ is available (macOS / Windows)
+        if: runner.os != 'Linux'
+        run: |
+          clang --version
+          clang++ --version
+
+      - name: Ensure PCRE2 dev library is available (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! pkg-config --exists libpcre2-8 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libpcre2-dev pkg-config
+          fi
+
+      - name: Ensure PCRE2 dev library is available (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          if ! pkg-config --exists libpcre2-8 2>/dev/null; then
+            brew install pcre2 pkg-config
+          fi
+
+      - name: Ensure PCRE2 dev library is available (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          set -e
+          command -v ninja >/dev/null 2>&1 || python3 -m pip install --quiet ninja
+          PCRE2_PREFIX="$(pwd)/../pcre2-inst"
+          PCRE2_SRC="$(pwd)/../pcre2-src"
+          PCRE2_BUILD="$(pwd)/../pcre2-build"
+          to_win() {
+            if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
+          }
+          if [ ! -f "$PCRE2_PREFIX/include/pcre2.h" ]; then
+            curl -fsSL https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz -o /tmp/pcre2.tar.gz
+            rm -rf "$PCRE2_SRC" "$PCRE2_BUILD"
+            mkdir -p "$PCRE2_SRC"
+            tar -xzf /tmp/pcre2.tar.gz -C "$PCRE2_SRC" --strip-components=1
+            CLANG_BIN=$(to_win "$(command -v clang)")
+            AR_ARGS=()
+            if command -v llvm-ar >/dev/null 2>&1; then
+              AR_ARGS=(-DCMAKE_AR="$(to_win "$(command -v llvm-ar)")")
+            fi
+            cmake -G Ninja -S "$(to_win "$PCRE2_SRC")" -B "$(to_win "$PCRE2_BUILD")" \
+              -DCMAKE_C_COMPILER="$CLANG_BIN" \
+              "${AR_ARGS[@]}" \
+              -DCMAKE_POLICY_DEFAULT_CMP0091=NEW \
+              -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DPCRE2_SUPPORT_JIT=ON \
+              -DPCRE2_BUILD_PCRE2GREP=OFF \
+              -DPCRE2_BUILD_TESTS=OFF \
+              -DCMAKE_INSTALL_PREFIX="$(to_win "$PCRE2_PREFIX")"
+            cmake --build "$(to_win "$PCRE2_BUILD")" --parallel
+            cmake --install "$(to_win "$PCRE2_BUILD")"
+            rm -rf "$PCRE2_SRC" "$PCRE2_BUILD" /tmp/pcre2.tar.gz
+          fi
+          shopt -s nullglob
+          LIB_CANDIDATES=("$PCRE2_PREFIX"/lib/*pcre2-8*.lib "$PCRE2_PREFIX"/lib/*pcre2-8*.a)
+          LIB_FILE="${LIB_CANDIDATES[0]:-}"
+          test -n "$LIB_FILE"
+          PCRE2_PREFIX=$(to_win "$PCRE2_PREFIX")
+          LIB_FILE=$(to_win "$LIB_FILE")
+          printf '%s\n' \
+            '#define PCRE2_CODE_UNIT_WIDTH 8' \
+            '#include <pcre2.h>' \
+            '#include <stdio.h>' \
+            'int main(void) {' \
+            '    int err = 0;' \
+            '    PCRE2_SIZE off = 0;' \
+            '    pcre2_code *re = pcre2_compile((PCRE2_SPTR)"[a-z]+", PCRE2_ZERO_TERMINATED, 0, &err, &off, NULL);' \
+            '    if (!re) return 1;' \
+            '    pcre2_jit_compile(re, PCRE2_JIT_COMPLETE);' \
+            '    pcre2_code_free(re);' \
+            '    printf("pcre2-smoke-ok\n");' \
+            '    return 0;' \
+            '}' > /tmp/pcre2_smoke.c
+          clang -O2 "-I${PCRE2_PREFIX}/include" -DPCRE2_STATIC -o /tmp/pcre2_smoke.exe "$(to_win /tmp/pcre2_smoke.c)" "$LIB_FILE"
+          /tmp/pcre2_smoke.exe
+          cp /tmp/pcre2_smoke.c /tmp/pcre2_smoke.cpp
+          clang++ -std=c++20 -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -O2 "-I${PCRE2_PREFIX}/include" -DPCRE2_STATIC -o /tmp/pcre2_smoke_cxx.exe "$(to_win /tmp/pcre2_smoke.cpp)" "$LIB_FILE"
+          /tmp/pcre2_smoke_cxx.exe
+          rm -f /tmp/pcre2_smoke.c /tmp/pcre2_smoke.cpp /tmp/pcre2_smoke.exe /tmp/pcre2_smoke_cxx.exe
+          echo "PCRE2_CFLAGS=-I${PCRE2_PREFIX}/include -DPCRE2_STATIC" >> "$GITHUB_ENV"
+          echo "PCRE2_LDFLAGS=${LIB_FILE}" >> "$GITHUB_ENV"
+
+      - name: Download verified Xu compiler
+        if: needs.resolve-xu.outputs.prebuilt_tag == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: xu-compiler-${{ matrix.platform_id }}
+          path: bench-compiler
+
+      - name: Fetch verified prebuilt Xu release compiler
+        if: needs.resolve-xu.outputs.prebuilt_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREBUILT_TAG: ${{ needs.resolve-xu.outputs.prebuilt_tag }}
+          XU_BENCH_TARGET: ${{ matrix.target }}
+          XU_COMMIT: ${{ needs.resolve-xu.outputs.sha }}
+        run: |
+          python3 scripts/resolve_prebuilt_xu.py \
+            --fetch \
+            --xu-repo xulang-org/xu \
+            --tag "$PREBUILT_TAG" \
+            --target "$XU_BENCH_TARGET" \
+            --xu-commit "$XU_COMMIT" \
+            --xu-root ../xu \
+            --bench-root . \
+            --out-dir ../bench-compiler
+
+      - name: Prepare and verify downloaded Xu compiler
+        env:
+          XU_BENCH_TARGET: ${{ matrix.target }}
+          EXPECTED_XU_COMMIT: ${{ needs.resolve-xu.outputs.sha }}
+        run: |
+          EXE=xu
+          if [[ "$XU_BENCH_TARGET" == windows-* ]]; then EXE=xu.exe; fi
+          XU_BIN="../bench-compiler/$EXE"
+          if [[ "$XU_BENCH_TARGET" != windows-* ]]; then
+            chmod +x "$XU_BIN"
+          fi
+          mkdir -p reports
+          cp ../bench-compiler/compiler-identity.json reports/compiler-identity.json
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          target = os.environ['XU_BENCH_TARGET']
+          compiler = Path('../bench-compiler') / ('xu.exe' if target.startswith('windows-') else 'xu')
+          identity = json.loads(Path('reports/compiler-identity.json').read_text(encoding='utf-8'))
+          xu_head = subprocess.check_output(['git', '-C', '../xu', 'rev-parse', 'HEAD'], text=True).strip()
+          bench_head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert identity['target'] == target, f"wrong target: {identity['target']} != {target}"
+          assert identity['xu_commit'] == os.environ['EXPECTED_XU_COMMIT'] == xu_head, 'xu commit mismatch'
+          assert identity['bench_commit'] == bench_head, 'bench commit mismatch'
+          actual_sha = hashlib.sha256(compiler.read_bytes()).hexdigest()
+          assert actual_sha == identity['compiler_sha256'], 'compiler sha256 mismatch after download'
+          # Windows invokes the compiler directly; its staged executable is
+          # outside an SDK bin/src layout, so supply the selected source root.
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as environment:
+              environment.write(f"XU_BIN={compiler.as_posix()}\n")
+              environment.write(f"XU_ROOT={Path('../xu').resolve().as_posix()}\n")
+              environment.write(f"XU_STDLIB_ROOT={Path('../xu/src').resolve().as_posix()}\n")
+          PY
+          "$XU_BIN" --version
+
+      - name: Run cross-language benchmark shard
+        id: measure
+        continue-on-error: true
+        env:
+          INPUT_MODE: ${{ github.event.inputs.mode || 'full' }}
+          INPUT_BENCHES: ${{ github.event.inputs.benches }}
+          SHARD_SPEC: ${{ matrix.shard }}/${{ matrix.shard_total }}
+        run: |
+          mkdir -p reports
+          BENCH_FLAGS=()
+          if [ -n "$INPUT_BENCHES" ]; then
+            BENCH_FLAGS+=("--benches=$INPUT_BENCHES")
+          elif [ "$INPUT_MODE" = "quick" ]; then
+            BENCH_FLAGS+=("--quick" "--benches=startup,loop_sum,fib,nested_loop,method_sum,f64_sum,matmul,string_build,sroa_vec3,copy_bytes,chan_ping,sha256_chain,aes128_encrypt,lzw_codec,plb2_nqueen,scimark_fft,thread_ring,awfy_richards,regex_nfa,treap_ops")
+          fi
+          echo "Running cross-language benchmark shard $SHARD_SPEC (mode=$INPUT_MODE)"
+          python3 scripts/bench_crosslang.py \
+            --xu "$XU_BIN" \
+            --shard "$SHARD_SPEC" \
+            --out reports/crosslang.txt \
+            "${BENCH_FLAGS[@]}"
+
+      - name: Upload shard benchmark artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-shard-${{ matrix.platform_id }}-${{ matrix.shard }}-of-${{ matrix.shard_total }}
+          path: |
+            bench/reports/crosslang.txt
+            bench/reports/compiler-identity.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Report measured compiler or workload failures
+        if: steps.measure.outcome == 'failure'
+        run: |
+          echo 'Benchmark failures are preserved in the uploaded shard dataset; this is not a passing compiler validation.'
+          exit 1
+
+  aggregate:
+    name: Aggregate Multi-Arch Results
+    needs: [resolve-xu, build-xu, benchmark]
+    if: always() && !cancelled() && needs.resolve-xu.result == 'success' && (needs.build-xu.result == 'success' || needs.build-xu.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: bench
+    steps:
+      - name: Checkout bench suite
+        uses: actions/checkout@v6
+        with:
+          path: bench
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Download all shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: bench/all-shards
+          pattern: benchmark-shard-*
+          merge-multiple: false
+
+      - name: Merge platform shards and generate summaries
+        env:
+          PLATFORM_SHARDS: ${{ needs.resolve-xu.outputs.platform_shards }}
+          EXPECT_FULL: ${{ needs.resolve-xu.outputs.expect_full_registry }}
+        run: |
+          mkdir -p reports all-reports
+          EXTRA_FLAGS=()
+          if [ "$EXPECT_FULL" = "true" ]; then
+            EXTRA_FLAGS+=("--expect-full-registry")
+          fi
+          python3 scripts/format_summary.py \
+            --merge-shards-root all-shards \
+            --out-dir all-reports \
+            --platform-shards-json "$PLATFORM_SHARDS" \
+            "${EXTRA_FLAGS[@]}"
+          python3 scripts/format_summary.py \
+            --merge-dir all-reports \
+            --json-out reports/benchmarks-all.json \
+            --summary-out reports/multi_arch_summary.md
+
+      - name: Require six complete platforms from the same Xu source
+        env:
+          EXPECTED_XU_COMMIT: ${{ needs.resolve-xu.outputs.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          expected = {"linux-arm64", "linux-x64", "macos-arm64", "macos-x64", "windows-arm64", "windows-x64"}
+          output = Path("reports/benchmarks-all.json")
+          payload = json.loads(output.read_text(encoding="utf-8"))
+          platforms = payload["platforms"]
+          assert set(platforms) == expected, f"incomplete platform matrix: {sorted(platforms)}"
+          cases = None
+          for target in sorted(expected):
+              rows = platforms[target]["benches"]
+              names = [row["name"] for row in rows]
+              assert names and len(set(names)) == len(rows), f"empty/duplicate cases: {target}"
+              if cases is None:
+                  cases = names
+              assert names == cases, f"different case order or coverage: {target}"
+              allowed_failures = {'compile_failed', 'run_failed', 'stdout_mismatch', 'measurement_failed'}
+              for row in rows:
+                  status = row.get('xu_status', 'ok')
+                  if status == 'ok':
+                      assert row['xu_wall_ms'] > 0 and row['xu_bytes'] > 0, f"missing verified Xu result: {target}/{row['name']}"
+                  else:
+                      assert status in allowed_failures and row.get('xu_error'), f"missing failure evidence: {target}/{row['name']}"
+                      assert row['xu_wall_ms'] is None and row['xu_bytes'] is None, f"failed result has metrics: {target}/{row['name']}"
+              identity_file = Path("all-reports") / f"benchmark-reports-{target}" / "compiler-identity.json"
+              identity = json.loads(identity_file.read_text(encoding="utf-8"))
+              assert identity["target"] == target, f"wrong compiler target: {target}"
+              assert identity["xu_commit"] == os.environ["EXPECTED_XU_COMMIT"], f"mixed Xu source: {target}"
+              for field in ("compiler_sha256", "source_closure_sha256"):
+                  assert re.fullmatch(r"[0-9a-f]{64}", identity[field]), f"invalid {field}: {target}"
+          payload["metadata"]["xu_commit"] = os.environ["EXPECTED_XU_COMMIT"]
+          output.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print(f"Validated {len(expected)} platforms × {len(cases)} cases from one Xu commit")
+          PY
+
+      - name: Publish Multi-Arch Step Summary
+        run: |
+          if [ -f reports/multi_arch_summary.md ]; then
+            cat reports/multi_arch_summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload merged benchmark-reports-linux-arm64
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-reports-linux-arm64
+          path: bench/all-reports/benchmark-reports-linux-arm64
+          if-no-files-found: error
+
+      - name: Upload merged benchmark-reports-linux-x64
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-reports-linux-x64
+          path: bench/all-reports/benchmark-reports-linux-x64
+          if-no-files-found: error
+
+      - name: Upload merged benchmark-reports-macos-arm64
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-reports-macos-arm64
+          path: bench/all-reports/benchmark-reports-macos-arm64
+          if-no-files-found: error
+
+      - name: Upload merged benchmark-reports-macos-x64
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-reports-macos-x64
+          path: bench/all-reports/benchmark-reports-macos-x64
+          if-no-files-found: error
+
+      - name: Upload merged benchmark-reports-windows-x64
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-reports-windows-x64
+          path: bench/all-reports/benchmark-reports-windows-x64
+          if-no-files-found: error
+
+      - name: Upload merged benchmark-reports-windows-arm64
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-reports-windows-arm64
+          path: bench/all-reports/benchmark-reports-windows-arm64
+          if-no-files-found: error
+
+      - name: Upload merged multi-arch benchmark dataset
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-all-matrix
+          path: |
+            bench/reports/benchmarks-all.json
+            bench/reports/multi_arch_summary.md
+          if-no-files-found: error

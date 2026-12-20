@@ -1,0 +1,237 @@
+@main
+
+// Inverted-index Top-5 Related Posts generator across 4,000 posts and 96 Zipf-skewed tags.
+// Builds tag->posts posting lists, scores peer co-tag overlaps, and extracts Top-5 by (score desc, id asc).
+
+fn main() int {
+    mod_v := 1000000007
+    n_posts := 4000
+    n_tags := 96
+    max_ptags := 6
+
+    // Build Zipf cumulative weights for 96 tags
+    $zipf_cdf := []int{}
+    $w_sum := 0
+    $t := 0
+    while t < n_tags {
+        w := 100000 / (t + 4)
+        w_sum += w
+        zipf_cdf.push(w_sum)
+        t += 1
+    }
+
+    $post_tag_off := []int{}
+    $post_tag_cnt := []int{}
+    $post_tags := []int{}
+    $tag_deg := []int{}
+    t = 0
+    while t < n_tags {
+        tag_deg.push(0)
+        t += 1
+    }
+
+    $rng := 44882211
+    $p := 0
+    while p < n_posts {
+        post_tag_off.push(post_tags.len)
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        nt := 3 + (rng % 4) // 3..6 tags
+        $added := 0
+        while added < nt {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            rval := rng % w_sum
+            // Binary search zipf_cdf
+            $lo := 0
+            $hi := n_tags - 1
+            while lo < hi {
+                mid := (lo + hi) / 2
+                if zipf_cdf[mid] <= rval { lo = mid + 1 } else { hi = mid }
+            }
+            cand := lo
+            // Deduplicate within post
+            $dup := 0
+            $k := 0
+            off_p := post_tag_off[p]
+            while k < added {
+                if post_tags[off_p + k] == cand {
+                    dup = 1
+                    <-
+                }
+                k += 1
+            }
+            if dup == 0 {
+                post_tags.push(cand)
+                tag_deg[cand] += 1
+                added += 1
+            }
+        }
+        post_tag_cnt.push(added)
+        p += 1
+    }
+
+    // Build CSR inverted index: tag_head[0..n_tags], tag_posts[...]
+    $tag_head := []int{}
+    $acc := 0
+    t = 0
+    while t < n_tags {
+        tag_head.push(acc)
+        acc += tag_deg[t]
+        t += 1
+    }
+    tag_head.push(acc)
+
+    $tag_posts := []int{}
+    $tag_cur := []int{}
+    $i := 0
+    while i < acc {
+        tag_posts.push(0)
+        i += 1
+    }
+    t = 0
+    while t < n_tags {
+        tag_cur.push(tag_head[t])
+        t += 1
+    }
+    p = 0
+    while p < n_posts {
+        off_p := post_tag_off[p]
+        cnt_p := post_tag_cnt[p]
+        $k := 0
+        while k < cnt_p {
+            tg := post_tags[off_p + k]
+            pos := tag_cur[tg]
+            tag_posts[pos] = p
+            tag_cur[tg] = pos + 1
+            k += 1
+        }
+        p += 1
+    }
+
+    // Score shared tags and select Top-5 related posts per post
+    $counts := []int{}
+    $seen_stamp := []int{}
+    $touched := []int{}
+    i = 0
+    while i < n_posts {
+        counts.push(0)
+        seen_stamp.push(-1)
+        touched.push(0)
+        i += 1
+    }
+
+    $total_pairs := 0
+    $ck := 0
+    p = 0
+    while p < n_posts {
+        off_p := post_tag_off[p]
+        cnt_p := post_tag_cnt[p]
+        $n_touched := 0
+        $k := 0
+        while k < cnt_p {
+            tg := post_tags[off_p + k]
+            beg := tag_head[tg]
+            end_i := tag_head[tg + 1]
+            $j := beg
+            while j < end_i {
+                q := tag_posts[j]
+                if q != p {
+                    if seen_stamp[q] != p {
+                        seen_stamp[q] = p
+                        counts[q] = 1
+                        touched[n_touched] = q
+                        n_touched += 1
+                    } else {
+                        counts[q] += 1
+                    }
+                }
+                j += 1
+            }
+            k += 1
+        }
+
+        // Extract Top-5 by (score desc, post_id asc)
+        $top_id0 := -1
+        $top_id1 := -1
+        $top_id2 := -1
+        $top_id3 := -1
+        $top_id4 := -1
+        $top_s0 := 0
+        $top_s1 := 0
+        $top_s2 := 0
+        $top_s3 := 0
+        $top_s4 := 0
+
+        $ti := 0
+        while ti < n_touched {
+            q := touched[ti]
+            s := counts[q]
+            // Packed score key: s * 100000 + (50000 - q) so simple > works
+            key := s * 100000 + (50000 - q)
+            if key > top_s0 {
+                top_s4 = top_s3
+                top_id4 = top_id3
+                top_s3 = top_s2
+                top_id3 = top_id2
+                top_s2 = top_s1
+                top_id2 = top_id1
+                top_s1 = top_s0
+                top_id1 = top_id0
+                top_s0 = key
+                top_id0 = q
+            } else if key > top_s1 {
+                top_s4 = top_s3
+                top_id4 = top_id3
+                top_s3 = top_s2
+                top_id3 = top_id2
+                top_s2 = top_s1
+                top_id2 = top_id1
+                top_s1 = key
+                top_id1 = q
+            } else if key > top_s2 {
+                top_s4 = top_s3
+                top_id4 = top_id3
+                top_s3 = top_s2
+                top_id3 = top_id2
+                top_s2 = key
+                top_id2 = q
+            } else if key > top_s3 {
+                top_s4 = top_s3
+                top_id4 = top_id3
+                top_s3 = key
+                top_id3 = q
+            } else if key > top_s4 {
+                top_s4 = key
+                top_id4 = q
+            }
+            ti += 1
+        }
+
+        $h := 0
+        if top_id0 != -1 {
+            total_pairs += 1
+            h += (top_id0 + 1) * (counts[top_id0])
+        }
+        if top_id1 != -1 {
+            total_pairs += 1
+            h += (top_id1 + 1) * (counts[top_id1]) * 3
+        }
+        if top_id2 != -1 {
+            total_pairs += 1
+            h += (top_id2 + 1) * (counts[top_id2]) * 5
+        }
+        if top_id3 != -1 {
+            total_pairs += 1
+            h += (top_id3 + 1) * (counts[top_id3]) * 7
+        }
+        if top_id4 != -1 {
+            total_pairs += 1
+            h += (top_id4 + 1) * (counts[top_id4]) * 11
+        }
+        ck = (ck * 31 + h) % mod_v
+        p += 1
+    }
+
+    println(total_pairs)
+    println(ck)
+    << 0
+}

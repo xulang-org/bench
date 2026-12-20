@@ -1,0 +1,179 @@
+@main
+
+// GAPBS-style binary-heap Dijkstra SSSP on weighted CSR graph.
+// N = 8,192 vertices, M = 65,536 directed edges, weights 1..255, 16 source vertices.
+
+fn main() int {
+    mod_v := 1000000007
+    n := 8192
+    m := 65536
+    inf_d := 1000000000000
+
+    $u_arr := []int{}
+    $v_arr := []int{}
+    $w_arr := []int{}
+    $deg := []int{}
+    $i := 0
+    while i < n {
+        deg.push(0)
+        i += 1
+    }
+
+    $rng := 55667788
+    i = 0
+    while i < m {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        u := (rng >> 8) & 8191
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        $v := (rng >> 8) & 8191
+        if v == u {
+            v = (v + 1) & 8191
+        }
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        w := 1 + ((rng >> 8) & 255)
+        u_arr.push(u)
+        v_arr.push(v)
+        w_arr.push(w)
+        deg[u] += 1
+        i += 1
+    }
+
+    $row_ptr := []int{}
+    $cur_pos := []int{}
+    row_ptr.push(0)
+    $acc_p := 0
+    i = 0
+    while i < n {
+        cur_pos.push(acc_p)
+        acc_p += deg[i]
+        row_ptr.push(acc_p)
+        i += 1
+    }
+    $col_idx := []int{}
+    $col_w := []int{}
+    i = 0
+    while i < m {
+        col_idx.push(0)
+        col_w.push(0)
+        i += 1
+    }
+    i = 0
+    while i < m {
+        u := u_arr[i]
+        p := cur_pos[u]
+        col_idx[p] = v_arr[i]
+        col_w[p] = w_arr[i]
+        cur_pos[u] = p + 1
+        i += 1
+    }
+
+    $dist := []int{}
+    i = 0
+    while i < n {
+        dist.push(inf_d)
+        i += 1
+    }
+    $heap_d := []int{}
+    $heap_v := []int{}
+    i = 0
+    while i < m + n {
+        heap_d.push(0)
+        heap_v.push(0)
+        i += 1
+    }
+
+    $total_settled := 0
+    $ck := 0
+    $s_idx := 0
+    while s_idx < 16 {
+        src := (s_idx * 509 + 17) & 8191
+        i = 0
+        while i < n {
+            dist[i] = inf_d
+            i += 1
+        }
+        dist[src] = 0
+        $hsize := 1
+        heap_d[0] = 0
+        heap_v[0] = src
+
+        while hsize > 0 {
+            d := heap_d[0]
+            u := heap_v[0]
+            hsize -= 1
+            if hsize > 0 {
+                heap_d[0] = heap_d[hsize]
+                heap_v[0] = heap_v[hsize]
+                $p := 0
+                while true {
+                    lch := p * 2 + 1
+                    if lch >= hsize { <- }
+                    $sm := lch
+                    rch := lch + 1
+                    if rch < hsize {
+                        if heap_d[rch] < heap_d[lch] || (heap_d[rch] == heap_d[lch] && heap_v[rch] < heap_v[lch]) {
+                            sm = rch
+                        }
+                    }
+                    if heap_d[p] < heap_d[sm] || (heap_d[p] == heap_d[sm] && heap_v[p] <= heap_v[sm]) {
+                        <-
+                    }
+                    td := heap_d[p]
+                    tv := heap_v[p]
+                    heap_d[p] = heap_d[sm]
+                    heap_v[p] = heap_v[sm]
+                    heap_d[sm] = td
+                    heap_v[sm] = tv
+                    p = sm
+                }
+            }
+
+            if d == dist[u] {
+                total_settled += 1
+                beg := row_ptr[u]
+                end_p := row_ptr[u + 1]
+                $e := beg
+                while e < end_p {
+                    v := col_idx[e]
+                    nd := d + col_w[e]
+                    if nd < dist[v] {
+                        dist[v] = nd
+                        $cp := hsize
+                        heap_d[cp] = nd
+                        heap_v[cp] = v
+                        hsize += 1
+                        while cp > 0 {
+                            par := (cp - 1) / 2
+                            if heap_d[par] < heap_d[cp] || (heap_d[par] == heap_d[cp] && heap_v[par] <= heap_v[cp]) {
+                                <-
+                            }
+                            td := heap_d[par]
+                            tv := heap_v[par]
+                            heap_d[par] = heap_d[cp]
+                            heap_v[par] = heap_v[cp]
+                            heap_d[cp] = td
+                            heap_v[cp] = tv
+                            cp = par
+                        }
+                    }
+                    e += 1
+                }
+            }
+        }
+
+        $h := 0
+        i = 0
+        while i < n {
+            if dist[i] < inf_d {
+                h = (h * 131 + dist[i]) % mod_v
+            }
+            i += 1
+        }
+        ck = (ck * 31 + h) % mod_v
+        s_idx += 1
+    }
+
+    println(total_settled)
+    println(ck)
+    << 0
+}

@@ -1,0 +1,348 @@
+@main
+
+// CommonMark-subset Markdown parser & HTML emitter.
+// Headings, fenced code blocks, blockquotes, lists, hr, inline *em*/**strong**/`code`/[link](url),
+// and HTML escaping (& < > "). 32 KiB multi-section document x 40 passes.
+
+fn push_bytes(dst $&[]int, s string) {
+    $i := 0
+    while i < s.len {
+        dst.push(s[i] & 255)
+        i += 1
+    }
+}
+
+fn emit_escaped_byte(out $&[]int, out_len $&[]int, b int) {
+    if b == 38 {
+        // &amp;
+        out[out_len[0]] = 38
+        out[out_len[0] + 1] = 97
+        out[out_len[0] + 2] = 109
+        out[out_len[0] + 3] = 112
+        out[out_len[0] + 4] = 59
+        out_len[0] += 5
+    } else if b == 60 {
+        // &lt;
+        out[out_len[0]] = 38
+        out[out_len[0] + 1] = 108
+        out[out_len[0] + 2] = 116
+        out[out_len[0] + 3] = 59
+        out_len[0] += 4
+    } else if b == 62 {
+        // &gt;
+        out[out_len[0]] = 38
+        out[out_len[0] + 1] = 103
+        out[out_len[0] + 2] = 116
+        out[out_len[0] + 3] = 59
+        out_len[0] += 4
+    } else if b == 34 {
+        // &quot;
+        out[out_len[0]] = 38
+        out[out_len[0] + 1] = 113
+        out[out_len[0] + 2] = 117
+        out[out_len[0] + 3] = 111
+        out[out_len[0] + 4] = 116
+        out[out_len[0] + 5] = 59
+        out_len[0] += 6
+    } else {
+        out[out_len[0]] = b
+        out_len[0] += 1
+    }
+}
+
+fn emit_tag(out $&[]int, out_len $&[]int, tag &[]int) {
+    $i := 0
+    while i < tag.len {
+        out[out_len[0]] = tag[i]
+        out_len[0] += 1
+        i += 1
+    }
+}
+
+fn emit_inline(src &[]int, beg int, end_p int, out $&[]int, out_len $&[]int, t_em_o &[]int, t_em_c &[]int, t_st_o &[]int, t_st_c &[]int, t_cd_o &[]int, t_cd_c &[]int, t_a1 &[]int, t_a2 &[]int, t_a3 &[]int) {
+    $i := beg
+    while i < end_p {
+        b := src[i]
+        if b == 96 {
+            // Backtick inline code
+            $j := i + 1
+            while j < end_p && src[j] != 96 { j += 1 }
+            if j < end_p {
+                emit_tag(out, out_len, t_cd_o)
+                $k := i + 1
+                while k < j {
+                    emit_escaped_byte(out, out_len, src[k])
+                    k += 1
+                }
+                emit_tag(out, out_len, t_cd_c)
+                i = j + 1
+            } else {
+                emit_escaped_byte(out, out_len, b)
+                i += 1
+            }
+        } else if b == 42 && i + 1 < end_p && src[i + 1] == 42 {
+            // **strong**
+            $j := i + 2
+            while j + 1 < end_p && !(src[j] == 42 && src[j + 1] == 42) { j += 1 }
+            if j + 1 < end_p {
+                emit_tag(out, out_len, t_st_o)
+                $k := i + 2
+                while k < j {
+                    emit_escaped_byte(out, out_len, src[k])
+                    k += 1
+                }
+                emit_tag(out, out_len, t_st_c)
+                i = j + 2
+            } else {
+                emit_escaped_byte(out, out_len, b)
+                i += 1
+            }
+        } else if b == 42 {
+            // *em*
+            $j := i + 1
+            while j < end_p && src[j] != 42 { j += 1 }
+            if j < end_p {
+                emit_tag(out, out_len, t_em_o)
+                $k := i + 1
+                while k < j {
+                    emit_escaped_byte(out, out_len, src[k])
+                    k += 1
+                }
+                emit_tag(out, out_len, t_em_c)
+                i = j + 1
+            } else {
+                emit_escaped_byte(out, out_len, b)
+                i += 1
+            }
+        } else if b == 91 {
+            // [text](url)
+            $rb := i + 1
+            while rb < end_p && src[rb] != 93 { rb += 1 }
+            if rb + 2 < end_p && src[rb + 1] == 40 {
+                $rp := rb + 2
+                while rp < end_p && src[rp] != 41 { rp += 1 }
+                if rp < end_p {
+                    emit_tag(out, out_len, t_a1)
+                    $k := rb + 2
+                    while k < rp {
+                        emit_escaped_byte(out, out_len, src[k])
+                        k += 1
+                    }
+                    emit_tag(out, out_len, t_a2)
+                    k = i + 1
+                    while k < rb {
+                        emit_escaped_byte(out, out_len, src[k])
+                        k += 1
+                    }
+                    emit_tag(out, out_len, t_a3)
+                    i = rp + 1
+                } else {
+                    emit_escaped_byte(out, out_len, b)
+                    i += 1
+                }
+            } else {
+                emit_escaped_byte(out, out_len, b)
+                i += 1
+            }
+        } else {
+            emit_escaped_byte(out, out_len, b)
+            i += 1
+        }
+    }
+}
+
+fn main() int {
+    mod_v := 1000000007
+
+    // Prebuild HTML tag byte slices
+    $t_h_o := []int{}
+    push_bytes($&t_h_o, "<h")
+    $t_h_c := []int{}
+    push_bytes($&t_h_c, "</h")
+    $t_p_o := []int{}
+    push_bytes($&t_p_o, "<p>")
+    $t_p_c := []int{}
+    push_bytes($&t_p_c, "</p>\n")
+    $t_pre_o := []int{}
+    push_bytes($&t_pre_o, "<pre><code>")
+    $t_pre_c := []int{}
+    push_bytes($&t_pre_c, "</code></pre>\n")
+    $t_bq_o := []int{}
+    push_bytes($&t_bq_o, "<blockquote>")
+    $t_bq_c := []int{}
+    push_bytes($&t_bq_c, "</blockquote>\n")
+    $t_ul_o := []int{}
+    push_bytes($&t_ul_o, "<ul>\n")
+    $t_ul_c := []int{}
+    push_bytes($&t_ul_c, "</ul>\n")
+    $t_li_o := []int{}
+    push_bytes($&t_li_o, "<li>")
+    $t_li_c := []int{}
+    push_bytes($&t_li_c, "</li>\n")
+    $t_hr := []int{}
+    push_bytes($&t_hr, "<hr/>\n")
+    $t_em_o := []int{}
+    push_bytes($&t_em_o, "<em>")
+    $t_em_c := []int{}
+    push_bytes($&t_em_c, "</em>")
+    $t_st_o := []int{}
+    push_bytes($&t_st_o, "<strong>")
+    $t_st_c := []int{}
+    push_bytes($&t_st_c, "</strong>")
+    $t_cd_o := []int{}
+    push_bytes($&t_cd_o, "<code>")
+    $t_cd_c := []int{}
+    push_bytes($&t_cd_c, "</code>")
+    $t_a1 := []int{}
+    push_bytes($&t_a1, "<a href=\"")
+    $t_a2 := []int{}
+    push_bytes($&t_a2, "\">")
+    $t_a3 := []int{}
+    push_bytes($&t_a3, "</a>")
+
+    // Build deterministic ~32 KiB Markdown document
+    $chunk := []int{}
+    push_bytes($&chunk, "# Section Heading & Overview\n\n")
+    push_bytes($&chunk, "This paragraph has **bold text**, *italic emphasis*, `inline_code <T>`, and [docs](https://xulang.org/docs?a=1&b=2).\n")
+    push_bytes($&chunk, "> Quote with **strong** & \"escaped\" characters <tag>.\n\n")
+    push_bytes($&chunk, "- First list item with `x < y`\n")
+    push_bytes($&chunk, "- Second list item with *italic* and [link](https://example.com)\n")
+    push_bytes($&chunk, "- Third item with normal prose & numbers 12345\n\n")
+    push_bytes($&chunk, "---\n\n")
+    push_bytes($&chunk, "```\nfn sample(x int) int {\n    if x < 10 && x > 0 { << x * 2 }\n    << 0\n}\n```\n\n")
+    push_bytes($&chunk, "## Subsection Details\n")
+    push_bytes($&chunk, "Another line with *multiple* **inline** `tokens` & symbols <>\".\n\n")
+
+    $doc := []int{}
+    $rep_d := 0
+    while doc.len < 32768 {
+        $i := 0
+        while i < chunk.len && doc.len < 32768 {
+            doc.push(chunk[i])
+            i += 1
+        }
+        rep_d += 1
+    }
+    dlen := doc.len
+
+    $out := []int{}
+    $i := 0
+    while i < dlen * 3 {
+        out.push(0)
+        i += 1
+    }
+    $out_len := []int{}
+    out_len.push(0)
+
+    $total_html := 0
+    $ck := 0
+    passes := 40
+    $pass := 0
+    while pass < passes {
+        out_len[0] = 0
+        $pos := 0
+        $in_code := 0
+        $in_list := 0
+
+        while pos < dlen {
+            $eol := pos
+            while eol < dlen && doc[eol] != 10 { eol += 1 }
+            llen := eol - pos
+
+            if in_code == 1 {
+                if llen >= 3 && doc[pos] == 96 && doc[pos + 1] == 96 && doc[pos + 2] == 96 {
+                    emit_tag($&out, $&out_len, &t_pre_c)
+                    in_code = 0
+                } else {
+                    $k := pos
+                    while k < eol {
+                        emit_escaped_byte($&out, $&out_len, doc[k])
+                        k += 1
+                    }
+                    out[out_len[0]] = 10
+                    out_len[0] += 1
+                }
+            } else if llen == 0 {
+                if in_list == 1 {
+                    emit_tag($&out, $&out_len, &t_ul_c)
+                    in_list = 0
+                }
+            } else if llen >= 3 && doc[pos] == 96 && doc[pos + 1] == 96 && doc[pos + 2] == 96 {
+                if in_list == 1 {
+                    emit_tag($&out, $&out_len, &t_ul_c)
+                    in_list = 0
+                }
+                emit_tag($&out, $&out_len, &t_pre_o)
+                in_code = 1
+            } else if llen == 3 && doc[pos] == 45 && doc[pos + 1] == 45 && doc[pos + 2] == 45 {
+                if in_list == 1 {
+                    emit_tag($&out, $&out_len, &t_ul_c)
+                    in_list = 0
+                }
+                emit_tag($&out, $&out_len, &t_hr)
+            } else if doc[pos] == 35 {
+                if in_list == 1 {
+                    emit_tag($&out, $&out_len, &t_ul_c)
+                    in_list = 0
+                }
+                $lvl := 0
+                while pos + lvl < eol && doc[pos + lvl] == 35 && lvl < 6 { lvl += 1 }
+                $tbeg := pos + lvl
+                if tbeg < eol && doc[tbeg] == 32 { tbeg += 1 }
+                emit_tag($&out, $&out_len, &t_h_o)
+                out[out_len[0]] = 48 + lvl
+                out[out_len[0] + 1] = 62
+                out_len[0] += 2
+                emit_inline(&doc, tbeg, eol, $&out, $&out_len, &t_em_o, &t_em_c, &t_st_o, &t_st_c, &t_cd_o, &t_cd_c, &t_a1, &t_a2, &t_a3)
+                emit_tag($&out, $&out_len, &t_h_c)
+                out[out_len[0]] = 48 + lvl
+                out[out_len[0] + 1] = 62
+                out[out_len[0] + 2] = 10
+                out_len[0] += 3
+            } else if llen >= 2 && doc[pos] == 62 && doc[pos + 1] == 32 {
+                if in_list == 1 {
+                    emit_tag($&out, $&out_len, &t_ul_c)
+                    in_list = 0
+                }
+                emit_tag($&out, $&out_len, &t_bq_o)
+                emit_inline(&doc, pos + 2, eol, $&out, $&out_len, &t_em_o, &t_em_c, &t_st_o, &t_st_c, &t_cd_o, &t_cd_c, &t_a1, &t_a2, &t_a3)
+                emit_tag($&out, $&out_len, &t_bq_c)
+            } else if llen >= 2 && doc[pos] == 45 && doc[pos + 1] == 32 {
+                if in_list == 0 {
+                    emit_tag($&out, $&out_len, &t_ul_o)
+                    in_list = 1
+                }
+                emit_tag($&out, $&out_len, &t_li_o)
+                emit_inline(&doc, pos + 2, eol, $&out, $&out_len, &t_em_o, &t_em_c, &t_st_o, &t_st_c, &t_cd_o, &t_cd_c, &t_a1, &t_a2, &t_a3)
+                emit_tag($&out, $&out_len, &t_li_c)
+            } else {
+                if in_list == 1 {
+                    emit_tag($&out, $&out_len, &t_ul_c)
+                    in_list = 0
+                }
+                emit_tag($&out, $&out_len, &t_p_o)
+                emit_inline(&doc, pos, eol, $&out, $&out_len, &t_em_o, &t_em_c, &t_st_o, &t_st_c, &t_cd_o, &t_cd_c, &t_a1, &t_a2, &t_a3)
+                emit_tag($&out, $&out_len, &t_p_c)
+            }
+
+            if eol < dlen { pos = eol + 1 } else { pos = dlen }
+        }
+        if in_list == 1 { emit_tag($&out, $&out_len, &t_ul_c) }
+        if in_code == 1 { emit_tag($&out, $&out_len, &t_pre_c) }
+
+        olen := out_len[0]
+        total_html += olen
+        $h := olen
+        i = 0
+        while i < olen {
+            if (i & 7) == 0 { h = (h * 131 + out[i]) % mod_v }
+            i += 1
+        }
+        ck = (ck * 31 + h) % mod_v
+        pass += 1
+    }
+
+    println(total_html)
+    println(ck)
+    << 0
+}

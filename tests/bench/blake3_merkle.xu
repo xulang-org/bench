@@ -1,0 +1,295 @@
+@main
+
+// Official BLAKE3 v1.0 1KiB chunk compression + binary Merkle CV stack merge (60 rounds x 32KiB).
+
+const MASK32 = 4294967295
+const CHUNK_START = 1
+const CHUNK_END = 2
+const PARENT = 4
+const ROOT = 8
+
+fn rotr32(x int, n int) int {
+    v := x & MASK32
+    << ((v >> n) | ((v << (32 - n)) & MASK32)) & MASK32
+}
+
+fn b3_g(st $&[]int, a int, b int, c int, d int, mx int, my int) {
+    st[a] = (st[a] + st[b] + mx) & MASK32
+    st[d] = rotr32(st[d] ^ st[a], 16)
+    st[c] = (st[c] + st[d]) & MASK32
+    st[b] = rotr32(st[b] ^ st[c], 12)
+    st[a] = (st[a] + st[b] + my) & MASK32
+    st[d] = rotr32(st[d] ^ st[a], 8)
+    st[c] = (st[c] + st[d]) & MASK32
+    st[b] = rotr32(st[b] ^ st[c], 7)
+}
+
+fn b3_compress(
+    iv &[]int,
+    perm &[]int,
+    cv &[]int,
+    cv_off int,
+    m $&[]int,
+    mtmp $&[]int,
+    st $&[]int,
+    counter int,
+    block_len int,
+    flags int,
+    out $&[]int,
+    out_off int
+) {
+    $i := 0
+    while i < 8 {
+        st[i] = cv[cv_off + i]
+        i += 1
+    }
+    st[8] = iv[0]
+    st[9] = iv[1]
+    st[10] = iv[2]
+    st[11] = iv[3]
+    st[12] = counter & MASK32
+    st[13] = (counter >> 32) & MASK32
+    st[14] = block_len & MASK32
+    st[15] = flags & MASK32
+
+    $r := 0
+    while r < 7 {
+        b3_g(st, 0, 4, 8, 12, m[0], m[1])
+        b3_g(st, 1, 5, 9, 13, m[2], m[3])
+        b3_g(st, 2, 6, 10, 14, m[4], m[5])
+        b3_g(st, 3, 7, 11, 15, m[6], m[7])
+        b3_g(st, 0, 5, 10, 15, m[8], m[9])
+        b3_g(st, 1, 6, 11, 12, m[10], m[11])
+        b3_g(st, 2, 7, 8, 13, m[12], m[13])
+        b3_g(st, 3, 4, 9, 14, m[14], m[15])
+        if r < 6 {
+            $k := 0
+            while k < 16 {
+                mtmp[k] = m[perm[k]]
+                k += 1
+            }
+            k = 0
+            while k < 16 {
+                m[k] = mtmp[k]
+                k += 1
+            }
+        }
+        r += 1
+    }
+
+    i = 0
+    while i < 8 {
+        out[out_off + i] = (st[i] ^ st[i + 8]) & MASK32
+        i += 1
+    }
+}
+
+fn hex_char(v int) string {
+    if v == 0 { << "0" }
+    if v == 1 { << "1" }
+    if v == 2 { << "2" }
+    if v == 3 { << "3" }
+    if v == 4 { << "4" }
+    if v == 5 { << "5" }
+    if v == 6 { << "6" }
+    if v == 7 { << "7" }
+    if v == 8 { << "8" }
+    if v == 9 { << "9" }
+    if v == 10 { << "a" }
+    if v == 11 { << "b" }
+    if v == 12 { << "c" }
+    if v == 13 { << "d" }
+    if v == 14 { << "e" }
+    << "f"
+}
+
+fn main() int {
+    $iv := []int{}
+    iv.push(1779033703)
+    iv.push(3144134277)
+    iv.push(1013904242)
+    iv.push(2773480762)
+    iv.push(1359893119)
+    iv.push(2600822924)
+    iv.push(528734635)
+    iv.push(1541459225)
+
+    $perm := []int{}
+    perm.push(2)
+    perm.push(6)
+    perm.push(3)
+    perm.push(10)
+    perm.push(7)
+    perm.push(0)
+    perm.push(4)
+    perm.push(13)
+    perm.push(1)
+    perm.push(11)
+    perm.push(12)
+    perm.push(5)
+    perm.push(9)
+    perm.push(14)
+    perm.push(15)
+    perm.push(8)
+
+    buf_len := 32768
+    n_chunks := buf_len / 1024
+    rounds := 60
+
+    $buf := []int{}
+    $i := 0
+    while i < buf_len {
+        buf.push((i * 31 + 17) & 255)
+        i += 1
+    }
+
+    $m := []int{}
+    $mtmp := []int{}
+    $st := []int{}
+    i = 0
+    while i < 16 {
+        m.push(0)
+        mtmp.push(0)
+        st.push(0)
+        i += 1
+    }
+    $cv := []int{}
+    $last_cv := []int{}
+    $new_cv := []int{}
+    i = 0
+    while i < 8 {
+        cv.push(0)
+        last_cv.push(iv[i])
+        new_cv.push(0)
+        i += 1
+    }
+    $cv_stack := []int{}
+    i = 0
+    while i < 64 * 8 {
+        cv_stack.push(0)
+        i += 1
+    }
+
+    $total_chunks := 0
+    $r := 0
+    while r < rounds {
+        $k := 0
+        while k < 8 {
+            w := last_cv[k]
+            pos := (r * 997 + k * 4099) % (buf_len - 4)
+            buf[pos] = (buf[pos] ^ (w & 255)) & 255
+            buf[pos + 1] = (buf[pos + 1] ^ ((w >> 8) & 255)) & 255
+            buf[pos + 2] = (buf[pos + 2] ^ ((w >> 16) & 255)) & 255
+            buf[pos + 3] = (buf[pos + 3] ^ ((w >> 24) & 255)) & 255
+            k += 1
+        }
+
+        $sp := 0
+        $cidx := 0
+        while cidx < n_chunks {
+            k = 0
+            while k < 8 {
+                cv[k] = iv[k]
+                k += 1
+            }
+            base := cidx * 1024
+            $blk := 0
+            while blk < 16 {
+                off := base + blk * 64
+                $wi := 0
+                while wi < 16 {
+                    bo := off + wi * 4
+                    m[wi] = buf[bo] | (buf[bo + 1] << 8) | (buf[bo + 2] << 16) | (buf[bo + 3] << 24)
+                    wi += 1
+                }
+                $fl := 0
+                if blk == 0 { fl = fl | CHUNK_START }
+                if blk == 15 { fl = fl | CHUNK_END }
+                b3_compress(&iv, &perm, &cv, 0, $&m, $&mtmp, $&st, cidx, 64, fl, $&new_cv, 0)
+                k = 0
+                while k < 8 {
+                    cv[k] = new_cv[k]
+                    k += 1
+                }
+                blk += 1
+            }
+
+            $total := cidx + 1
+            while (total & 1) == 0 && sp > 0 {
+                sp -= 1
+                l_off := sp * 8
+                k = 0
+                while k < 8 {
+                    m[k] = cv_stack[l_off + k]
+                    m[k + 8] = cv[k]
+                    k += 1
+                }
+                $fl := PARENT
+                if cidx == n_chunks - 1 && sp == 0 {
+                    fl = fl | ROOT
+                }
+                b3_compress(&iv, &perm, &iv, 0, $&m, $&mtmp, $&st, 0, 64, fl, $&new_cv, 0)
+                k = 0
+                while k < 8 {
+                    cv[k] = new_cv[k]
+                    k += 1
+                }
+                total = total >> 1
+            }
+            s_off := sp * 8
+            k = 0
+            while k < 8 {
+                cv_stack[s_off + k] = cv[k]
+                k += 1
+            }
+            sp += 1
+            cidx += 1
+        }
+        while sp > 1 {
+            sp -= 1
+            r_off := sp * 8
+            sp -= 1
+            l_off := sp * 8
+            k = 0
+            while k < 8 {
+                m[k] = cv_stack[l_off + k]
+                m[k + 8] = cv_stack[r_off + k]
+                k += 1
+            }
+            $fl := PARENT
+            if sp == 0 { fl = fl | ROOT }
+            b3_compress(&iv, &perm, &iv, 0, $&m, $&mtmp, $&st, 0, 64, fl, $&new_cv, 0)
+            k = 0
+            while k < 8 {
+                cv_stack[l_off + k] = new_cv[k]
+                k += 1
+            }
+            sp += 1
+        }
+        k = 0
+        while k < 8 {
+            last_cv[k] = cv_stack[k]
+            k += 1
+        }
+        total_chunks += n_chunks
+        r += 1
+    }
+
+    println(total_chunks)
+    $hex := ""
+    $w := 0
+    while w < 8 {
+        v := last_cv[w]
+        b0 := v & 255
+        b1 := (v >> 8) & 255
+        b2 := (v >> 16) & 255
+        b3 := (v >> 24) & 255
+        hex = hex + hex_char((b0 >> 4) & 15) + hex_char(b0 & 15)
+        hex = hex + hex_char((b1 >> 4) & 15) + hex_char(b1 & 15)
+        hex = hex + hex_char((b2 >> 4) & 15) + hex_char(b2 & 15)
+        hex = hex + hex_char((b3 >> 4) & 15) + hex_char(b3 & 15)
+        w += 1
+    }
+    println(hex)
+    << 0
+}

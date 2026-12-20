@@ -1,0 +1,60 @@
+@main
+
+#strconv
+
+fn main() int {
+    vals := [
+        0.0,
+        1.0,
+        -1.0,
+        3.141592653589793,
+        -0.000123456789,
+        123456789.9876543,
+        0.1,
+        0.2,
+        0.3,
+        42.5,
+        1.0e-12,
+        1.0e18,
+        -98765.4321,
+        2.718281828459045,
+        1.0e-5,
+        65536.0625
+    ]
+    verbs := [102, 101, 103]
+    precs := [-1, 6, 12]
+
+    $total := 0
+    $i := 0
+    while i < 40 {
+        $j := 0
+        while j < vals.len {
+            v := vals[j]
+            $k := 0
+            while k < verbs.len {
+                verb := verbs[k]
+                prec := precs[(i + j + k) % precs.len]
+                s := strconv.format_float(v, verb, prec) >>> (err) {
+                    println("fmt")
+                    << 1
+                }
+                parsed := strconv.parse_float(&s) >>> (err) {
+                    println("parse")
+                    << 1
+                }
+                total += s.len
+                if s.len > 0 {
+                    total += (s[0] & 255) + (s[s.len - 1] & 255)
+                }
+                if parsed == v || (parsed - v) < 1.0e-4 {
+                    total += 1
+                }
+                k += 1
+            }
+            j += 1
+        }
+        i += 1
+    }
+    println(total)
+    << 0
+}

@@ -1,0 +1,59 @@
+@main
+
+#strconv
+#sync
+
+fn main() int {
+    $rw := sync.rw_mutex()
+    $m := sync.sync_map()
+    $keys := []string{}
+    $vals := []string{}
+    $k := 0
+    while k < 64 {
+        ks := "key-" + strconv.itoa(k)
+        vs := "val-" + strconv.itoa(k * 13 + 7)
+        m.store(ks + "", vs + "")
+        keys.push(ks)
+        vals.push(vs)
+        k += 1
+    }
+
+    $shared := 0
+    $total := 0
+    $i := 0
+    while i < 2000 {
+        idx := i & 63
+        if (i & 7) == 0 {
+            rw.write_lock()
+            shared += 1
+            rw.write_unlock()
+            m.store(keys[idx] + "", vals[(idx + i) & 63] + "")
+        } else {
+            rw.read_lock()
+            total += shared & 255
+            rw.read_unlock()
+        }
+
+        mv := m.load(&keys[idx])
+        if mv.found {
+            total += mv.value.len
+            if mv.value.len > 0 {
+                total += mv.value[0] & 255
+            }
+        }
+
+        if (i & 31) == 15 {
+            m.delete(&keys[idx])
+            r := m.load_or_store(keys[idx] + "", vals[idx] + "")
+            if !r.found {
+                total += 1
+            }
+            total += m.len()
+        }
+        i += 1
+    }
+
+    total += shared + m.len()
+    println(total)
+    << 0
+}

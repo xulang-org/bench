@@ -1,0 +1,12 @@
+# Markdown uses trailing spaces for explicit line breaks.
+*.md whitespace=-blank-at-eol
+
+# Golden output is compared byte for byte, including padding and final lines.
+tests/bench/osprey/golden/*.txt text eol=lf
+tests/**/expected.txt -whitespace
+tests/**/expected.stdout -whitespace
+tests/**/expected.stderr -whitespace
+tests/**/error.txt -whitespace
+
+# This parser-error fixture intentionally ends immediately after assignment.
+tests/gen1/bad_missing_expr.xu whitespace=-blank-at-eol

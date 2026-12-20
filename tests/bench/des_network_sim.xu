@@ -1,0 +1,190 @@
+@main
+
+// Discrete-event packet-switched 2D mesh network simulator (4x8 = 32 nodes, 40k packets).
+// Min-heap event priority queue, XY dimension-order routing, link serialization & queueing delay.
+
+fn heap_less(ev_t &[]int, ev_id &[]int, i int, j int) bool {
+    if ev_t[i] != ev_t[j] { << ev_t[i] < ev_t[j] }
+    << ev_id[i] < ev_id[j]
+}
+
+fn heap_push(ev_t $&[]int, ev_id $&[]int, ev_node $&[]int, ev_dst $&[]int, ev_ttl $&[]int, hsz $&[]int, t int, id int, nd int, dst int, ttl int) {
+    $idx := hsz[0]
+    ev_t[idx] = t
+    ev_id[idx] = id
+    ev_node[idx] = nd
+    ev_dst[idx] = dst
+    ev_ttl[idx] = ttl
+    hsz[0] = idx + 1
+    while idx > 0 {
+        par := (idx - 1) / 2
+        if !heap_less(ev_t, ev_id, idx, par) { <- }
+        tt := ev_t[par]
+        ti := ev_id[par]
+        tn := ev_node[par]
+        td := ev_dst[par]
+        tl := ev_ttl[par]
+        ev_t[par] = ev_t[idx]
+        ev_id[par] = ev_id[idx]
+        ev_node[par] = ev_node[idx]
+        ev_dst[par] = ev_dst[idx]
+        ev_ttl[par] = ev_ttl[idx]
+        ev_t[idx] = tt
+        ev_id[idx] = ti
+        ev_node[idx] = tn
+        ev_dst[idx] = td
+        ev_ttl[idx] = tl
+        idx = par
+    }
+}
+
+fn main() int {
+    mod_v := 1000000007
+    rows := 4
+    cols := 8
+    n_nodes := rows * cols
+    n_pkts := 65000
+    max_ev := 65536
+
+    // Per directional link (32 nodes * 4 dirs: 0=N, 1=S, 2=W, 3=E), track when link becomes free
+    $link_free := []int{}
+    $i := 0
+    while i < n_nodes * 4 {
+        link_free.push(0)
+        i += 1
+    }
+
+    $ev_t := []int{}
+    $ev_id := []int{}
+    $ev_node := []int{}
+    $ev_dst := []int{}
+    $ev_ttl := []int{}
+    i = 0
+    while i < max_ev {
+        ev_t.push(0)
+        ev_id.push(0)
+        ev_node.push(0)
+        ev_dst.push(0)
+        ev_ttl.push(0)
+        i += 1
+    }
+    $hsz := []int{}
+    hsz.push(0)
+
+    // Schedule 65,000 packet injection events deterministically across nodes
+    $rng := 123987456
+    $t_gen := 0
+    $pid := 0
+    // Pre-seed one active packet per node stream, and chain remaining on injection or pre-push in batches?
+    // Push initial 32 streams; each injected packet schedules the next stream packet until n_pkts reached.
+    $next_pid := 32
+    i = 0
+    while i < 32 {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        dst := (i + 5 + (rng % 27)) & 31
+        heap_push($&ev_t, $&ev_id, $&ev_node, $&ev_dst, $&ev_ttl, $&hsz, (i * 7) + (rng & 15), i, i, dst, 0)
+        i += 1
+    }
+
+    $delivered := 0
+    $total_lat := 0
+    $total_hops := 0
+    $ck := 0
+
+    while hsz[0] > 0 {
+        now := ev_t[0]
+        id := ev_id[0]
+        cur := ev_node[0]
+        dst := ev_dst[0]
+        hops := ev_ttl[0]
+
+        sz := hsz[0] - 1
+        hsz[0] = sz
+        if sz > 0 {
+            ev_t[0] = ev_t[sz]
+            ev_id[0] = ev_id[sz]
+            ev_node[0] = ev_node[sz]
+            ev_dst[0] = ev_dst[sz]
+            ev_ttl[0] = ev_ttl[sz]
+            $p := 0
+            while true {
+                lch := p * 2 + 1
+                if lch >= sz { <- }
+                $sm := lch
+                rch := lch + 1
+                if rch < sz && heap_less(&ev_t, &ev_id, rch, lch) {
+                    sm = rch
+                }
+                if !heap_less(&ev_t, &ev_id, sm, p) { <- }
+                tt := ev_t[p]
+                ti := ev_id[p]
+                tn := ev_node[p]
+                td := ev_dst[p]
+                tl := ev_ttl[p]
+                ev_t[p] = ev_t[sm]
+                ev_id[p] = ev_id[sm]
+                ev_node[p] = ev_node[sm]
+                ev_dst[p] = ev_dst[sm]
+                ev_ttl[p] = ev_ttl[sm]
+                ev_t[sm] = tt
+                ev_id[sm] = ti
+                ev_node[sm] = tn
+                ev_dst[sm] = td
+                ev_ttl[sm] = tl
+                p = sm
+            }
+        }
+
+        // On first injection (hops == 0), spawn next packet for this source stream
+        if hops == 0 && next_pid < n_pkts {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            ndst := (cur + 3 + (rng % 29)) & 31
+            dt := 8 + ((rng >> 8) & 15)
+            heap_push($&ev_t, $&ev_id, $&ev_node, $&ev_dst, $&ev_ttl, $&hsz, now + dt, next_pid, cur, ndst, 0)
+            next_pid += 1
+        }
+
+        if cur == dst {
+            delivered += 1
+            lat := 1 + hops * 7
+            total_lat += lat
+            total_hops += hops
+            ck = (ck * 31 + id + hops * 17 + (now & 4095)) % mod_v
+        } else {
+            // XY dimension-order routing on 4x8 mesh
+            cr := cur >> 3
+            cc := cur & 7
+            dr := dst >> 3
+            dc := dst & 7
+            $dir := 0
+            $nxt := cur
+            if cc < dc {
+                dir = 3
+                nxt = cur + 1
+            } else if cc > dc {
+                dir = 2
+                nxt = cur - 1
+            } else if cr < dr {
+                dir = 1
+                nxt = cur + 8
+            } else {
+                dir = 0
+                nxt = cur - 8
+            }
+            link_idx := cur * 4 + dir
+            $tx_start := now
+            if link_free[link_idx] > tx_start {
+                tx_start = link_free[link_idx]
+            }
+            // Serialization time depends on packet id + deterministic propagation delay
+            ser := 3 + (id & 3)
+            tx_done := tx_start + ser
+            link_free[link_idx] = tx_done
+            heap_push($&ev_t, $&ev_id, $&ev_node, $&ev_dst, $&ev_ttl, $&hsz, tx_done + 5, id, nxt, dst, hops + 1)
+        }
+    }
+
+    println(delivered)
+    println((ck * 13 + total_hops) % mod_v)
+    << 0
+}

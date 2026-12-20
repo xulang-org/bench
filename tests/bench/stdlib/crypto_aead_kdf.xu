@@ -1,0 +1,76 @@
+@main
+
+#crypto/aes
+#crypto/chacha20poly1305
+#crypto/cipher
+#crypto/pbkdf2
+
+fn make_bytes(n int, seed int) string {
+    $out := make_string(n)
+    $i := 0
+    while i < n {
+        out[i] = ((i * 37 + seed) ^ (i >> 2)) & 255
+        i += 1
+    }
+    << out
+}
+
+fn main() int {
+    pw := "correct-horse-battery-staple"
+    salt := "xu-bench-salt-01"
+    aad := "header-v1"
+    plaintext := make_bytes(1024, 19)
+
+    $total := 0
+    $k := 0
+    while k < 4 {
+        derived := pbkdf2.key(&pw, &salt, 64, 32) >>> (err) {
+            println("pbkdf2")
+            << 1
+        }
+        total += derived.len + (derived[0] & 255) + (derived[31] & 255)
+        k += 1
+    }
+
+    key32 := pbkdf2.key(&pw, &salt, 100, 32) >>> (err) {
+        println("pbkdf2")
+        << 1
+    }
+    key16 := key32[0:16]
+    nonce := make_bytes(12, 7)
+
+    aead := chacha20poly1305.new(&key32) >>> (err) {
+        println("chacha_new")
+        << 1
+    }
+    aes_c := aes.new_cipher(&key16) >>> (err) {
+        println("aes_new")
+        << 1
+    }
+
+    $i := 0
+    while i < 64 {
+        ct1 := aead.seal(&nonce, &plaintext, &aad) >>> (err) {
+            println("chacha_seal")
+            << 1
+        }
+        pt1 := aead.open(&nonce, &ct1, &aad) >>> (err) {
+            println("chacha_open")
+            << 1
+        }
+        ct2 := cipher.seal_gcm(&aes_c, &nonce, &plaintext, &aad) >>> (err) {
+            println("gcm_seal")
+            << 1
+        }
+        pt2 := cipher.open_gcm(&aes_c, &nonce, &ct2, &aad) >>> (err) {
+            println("gcm_open")
+            << 1
+        }
+        total += ct1.len + pt1.len + ct2.len + pt2.len
+        total += (ct1[i % ct1.len] & 255) + (ct2[i % ct2.len] & 255)
+        total += (pt1[0] & 255) + (pt2[pt2.len - 1] & 255)
+        i += 1
+    }
+    println(total)
+    << 0
+}

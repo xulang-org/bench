@@ -1,0 +1,438 @@
+@main
+
+// HNSW Approximate Nearest Neighbor Search over 2,048 x 16D integer vectors.
+// Exact squared L2 distance, 4 layers (0..3), M=8 (M0=16), ef_const=16, ef_search=24.
+
+fn l2_sq(vecs &[]int, dim int, a int, b int) int {
+    $s := 0
+    oa := a * dim
+    ob := b * dim
+    $k := 0
+    while k < dim {
+        d := vecs[oa + k] - vecs[ob + k]
+        s += d * d
+        k += 1
+    }
+    << s
+}
+
+fn l2_sq_q(vecs &[]int, q &[]int, q_off int, dim int, a int) int {
+    $s := 0
+    oa := a * dim
+    $k := 0
+    while k < dim {
+        d := vecs[oa + k] - q[q_off + k]
+        s += d * d
+        k += 1
+    }
+    << s
+}
+
+// Search a single layer `lvl` starting from `entry`, maintaining top-ef closest in `res_id/res_dist` (sorted ascending).
+fn search_layer(
+    vecs &[]int,
+    dim int,
+    q &[]int,
+    q_off int,
+    is_vec_q int,
+    q_node int,
+    entry int,
+    lvl int,
+    ef int,
+    adj_deg &[]int,
+    adj_list &[]int,
+    m0 int,
+    m_max int,
+    vis $&[]int,
+    vis_gen int,
+    cand_id $&[]int,
+    cand_dist $&[]int,
+    res_id $&[]int,
+    res_dist $&[]int
+) int {
+    $d0 := 0
+    if is_vec_q == 1 {
+        d0 = l2_sq_q(vecs, q, q_off, dim, entry)
+    } else {
+        d0 = l2_sq(vecs, dim, entry, q_node)
+    }
+    vis[entry] = vis_gen
+    $cand_n := 1
+    cand_id[0] = entry
+    cand_dist[0] = d0
+    $res_n := 1
+    res_id[0] = entry
+    res_dist[0] = d0
+    $hops := 0
+
+    while cand_n > 0 {
+        // Pop closest candidate from min-heap (cand)
+        cur_id := cand_id[0]
+        cur_d := cand_dist[0]
+        cand_n -= 1
+        if cand_n > 0 {
+            cand_id[0] = cand_id[cand_n]
+            cand_dist[0] = cand_dist[cand_n]
+            $p := 0
+            while true {
+                lch := p * 2 + 1
+                if lch >= cand_n { <- }
+                $sm := lch
+                rch := lch + 1
+                if rch < cand_n {
+                    if cand_dist[rch] < cand_dist[lch] || (cand_dist[rch] == cand_dist[lch] && cand_id[rch] < cand_id[lch]) {
+                        sm = rch
+                    }
+                }
+                if cand_dist[p] < cand_dist[sm] || (cand_dist[p] == cand_dist[sm] && cand_id[p] <= cand_id[sm]) {
+                    <-
+                }
+                ti := cand_id[p]
+                td := cand_dist[p]
+                cand_id[p] = cand_id[sm]
+                cand_dist[p] = cand_dist[sm]
+                cand_id[sm] = ti
+                cand_dist[sm] = td
+                p = sm
+            }
+        }
+
+        // Stop if cur_d is worse than the worst element in full result set
+        $worst_d := res_dist[res_n - 1]
+        $worst_id := res_id[res_n - 1]
+        if res_n >= ef && (cur_d > worst_d || (cur_d == worst_d && cur_id > worst_id)) {
+            <-
+        }
+
+        // Iterate neighbors of cur_id at layer lvl
+        $slot_cap := m_max
+        $slot_off := 0
+        if lvl == 0 {
+            slot_cap = m0
+            slot_off = cur_id * m0
+        } else {
+            slot_off = 2048 * m0 + ((lvl - 1) * 2048 + cur_id) * m_max
+        }
+        deg := adj_deg[lvl * 2048 + cur_id]
+        $k := 0
+        while k < deg {
+            nb := adj_list[slot_off + k]
+            if vis[nb] != vis_gen {
+                vis[nb] = vis_gen
+                hops += 1
+                $nd := 0
+                if is_vec_q == 1 {
+                    nd = l2_sq_q(vecs, q, q_off, dim, nb)
+                } else {
+                    nd = l2_sq(vecs, dim, nb, q_node)
+                }
+                worst_d = res_dist[res_n - 1]
+                worst_id = res_id[res_n - 1]
+                if res_n < ef || nd < worst_d || (nd == worst_d && nb < worst_id) {
+                    // Push to min-heap cand
+                    $cp := cand_n
+                    cand_id[cp] = nb
+                    cand_dist[cp] = nd
+                    cand_n += 1
+                    while cp > 0 {
+                        par := (cp - 1) / 2
+                        if cand_dist[par] < cand_dist[cp] || (cand_dist[par] == cand_dist[cp] && cand_id[par] <= cand_id[cp]) {
+                            <-
+                        }
+                        ti := cand_id[par]
+                        td := cand_dist[par]
+                        cand_id[par] = cand_id[cp]
+                        cand_dist[par] = cand_dist[cp]
+                        cand_id[cp] = ti
+                        cand_dist[cp] = td
+                        cp = par
+                    }
+
+                    // Insert into sorted res array of max length ef
+                    $pos := res_n
+                    if res_n < ef {
+                        res_n += 1
+                    } else {
+                        pos = res_n - 1
+                    }
+                    while pos > 0 {
+                        pd := res_dist[pos - 1]
+                        pi := res_id[pos - 1]
+                        if nd < pd || (nd == pd && nb < pi) {
+                            res_dist[pos] = pd
+                            res_id[pos] = pi
+                            pos -= 1
+                        } else {
+                            <-
+                        }
+                    }
+                    res_dist[pos] = nd
+                    res_id[pos] = nb
+                }
+            }
+            k += 1
+        }
+    }
+    << (res_n * 100000 + hops)
+}
+
+fn main() int {
+    mod_v := 1000000007
+    n_nodes := 2048
+    dim := 16
+    m_max := 8
+    m0 := 16
+    ef_const := 16
+    ef_search := 24
+    n_levels := 4
+    n_queries := 1600
+
+    $rng := 31415926
+    $vecs := []int{}
+    $i := 0
+    while i < n_nodes * dim {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        vecs.push((rng & 255) - 128)
+        i += 1
+    }
+
+    $node_lvl := []int{}
+    i = 0
+    while i < n_nodes {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        r := (rng >> 8) & 63
+        $lv := 0
+        if r == 0 {
+            lv = 3
+        } else if r <= 3 {
+            lv = 2
+        } else if r <= 15 {
+            lv = 1
+        }
+        node_lvl.push(lv)
+        i += 1
+    }
+
+    // Adjacency storage: level 0 has n_nodes * m0, levels 1..3 have n_nodes * m_max each
+    $adj_deg := []int{}
+    i = 0
+    while i < n_levels * n_nodes {
+        adj_deg.push(0)
+        i += 1
+    }
+    $adj_list := []int{}
+    adj_total := n_nodes * m0 + 3 * n_nodes * m_max
+    i = 0
+    while i < adj_total {
+        adj_list.push(0)
+        i += 1
+    }
+
+    $vis := []int{}
+    i = 0
+    while i < n_nodes {
+        vis.push(0)
+        i += 1
+    }
+    $vis_gen := 0
+
+    $cand_id := []int{}
+    $cand_dist := []int{}
+    $res_id := []int{}
+    $res_dist := []int{}
+    i = 0
+    while i < n_nodes {
+        cand_id.push(0)
+        cand_dist.push(0)
+        res_id.push(0)
+        res_dist.push(0)
+        i += 1
+    }
+
+    $dummy_q := []int{}
+    i = 0
+    while i < dim {
+        dummy_q.push(0)
+        i += 1
+    }
+
+    $entry := 0
+    $max_lvl := node_lvl[0]
+    $total_hops := 0
+
+    $u := 1
+    while u < n_nodes {
+        ulvl := node_lvl[u]
+        $cur := entry
+        $cur_d := l2_sq(&vecs, dim, cur, u)
+
+        // Greedy descent from max_lvl down to ulvl + 1
+        $lv := max_lvl
+        while lv > ulvl {
+            $changed := 1
+            while changed == 1 {
+                changed = 0
+                slot_off := n_nodes * m0 + ((lv - 1) * n_nodes + cur) * m_max
+                deg := adj_deg[lv * n_nodes + cur]
+                $k := 0
+                while k < deg {
+                    nb := adj_list[slot_off + k]
+                    total_hops += 1
+                    nd := l2_sq(&vecs, dim, nb, u)
+                    if nd < cur_d || (nd == cur_d && nb < cur) {
+                        cur_d = nd
+                        cur = nb
+                        changed = 1
+                    }
+                    k += 1
+                }
+            }
+            lv -= 1
+        }
+
+        $top_l := ulvl
+        if max_lvl < top_l {
+            top_l = max_lvl
+        }
+        lv = top_l
+        while lv >= 0 {
+            vis_gen += 1
+            packed := search_layer(
+                &vecs, dim, &dummy_q, 0, 0, u, cur, lv, ef_const,
+                &adj_deg, &adj_list, m0, m_max,
+                $&vis, vis_gen, $&cand_id, $&cand_dist, $&res_id, $&res_dist
+            )
+            res_n := packed / 100000
+            total_hops += packed % 100000
+
+            $m_lim := m_max
+            if lv == 0 {
+                m_lim = m0
+            }
+            $take := res_n
+            if take > m_lim {
+                take = m_lim
+            }
+
+            $u_off := 0
+            if lv == 0 {
+                u_off = u * m0
+            } else {
+                u_off = n_nodes * m0 + ((lv - 1) * n_nodes + u) * m_max
+            }
+
+            $k := 0
+            while k < take {
+                nb := res_id[k]
+                adj_list[u_off + k] = nb
+                adj_deg[lv * n_nodes + u] = k + 1
+
+                // Add reverse link nb -> u if nb has free slot, else replace worst if u is closer
+                $nb_off := 0
+                if lv == 0 {
+                    nb_off = nb * m0
+                } else {
+                    nb_off = n_nodes * m0 + ((lv - 1) * n_nodes + nb) * m_max
+                }
+                nb_deg := adj_deg[lv * n_nodes + nb]
+                if nb_deg < m_lim {
+                    adj_list[nb_off + nb_deg] = u
+                    adj_deg[lv * n_nodes + nb] = nb_deg + 1
+                } else {
+                    du := l2_sq(&vecs, dim, nb, u)
+                    $worst_idx := -1
+                    $worst_val := du
+                    $j := 0
+                    while j < nb_deg {
+                        dj := l2_sq(&vecs, dim, nb, adj_list[nb_off + j])
+                        if dj > worst_val {
+                            worst_val = dj
+                            worst_idx = j
+                        }
+                        j += 1
+                    }
+                    if worst_idx >= 0 {
+                        adj_list[nb_off + worst_idx] = u
+                    }
+                }
+                k += 1
+            }
+
+            if res_n > 0 {
+                cur = res_id[0]
+            }
+            lv -= 1
+        }
+
+        if ulvl > max_lvl {
+            max_lvl = ulvl
+            entry = u
+        }
+        u += 1
+    }
+
+    // Generate 600 query vectors and run Top-8 beam search
+    $queries := []int{}
+    i = 0
+    while i < n_queries * dim {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        queries.push((rng & 255) - 128)
+        i += 1
+    }
+
+    $ck := 0
+    $qi := 0
+    while qi < n_queries {
+        q_off := qi * dim
+        $cur := entry
+        $cur_d := l2_sq_q(&vecs, &queries, q_off, dim, cur)
+        $lv := max_lvl
+        while lv > 0 {
+            $changed := 1
+            while changed == 1 {
+                changed = 0
+                slot_off := n_nodes * m0 + ((lv - 1) * n_nodes + cur) * m_max
+                deg := adj_deg[lv * n_nodes + cur]
+                $k := 0
+                while k < deg {
+                    nb := adj_list[slot_off + k]
+                    total_hops += 1
+                    nd := l2_sq_q(&vecs, &queries, q_off, dim, nb)
+                    if nd < cur_d || (nd == cur_d && nb < cur) {
+                        cur_d = nd
+                        cur = nb
+                        changed = 1
+                    }
+                    k += 1
+                }
+            }
+            lv -= 1
+        }
+
+        vis_gen += 1
+        packed := search_layer(
+            &vecs, dim, &queries, q_off, 1, 0, cur, 0, ef_search,
+            &adj_deg, &adj_list, m0, m_max,
+            $&vis, vis_gen, $&cand_id, $&cand_dist, $&res_id, $&res_dist
+        )
+        res_n := packed / 100000
+        total_hops += packed % 100000
+
+        $top_k := 8
+        if res_n < top_k {
+            top_k = res_n
+        }
+        $h := 0
+        $k := 0
+        while k < top_k {
+            h = (h * 131 + res_id[k] * 17 + (res_dist[k] & 65535)) % mod_v
+            k += 1
+        }
+        ck = (ck * 31 + h) % mod_v
+        qi += 1
+    }
+
+    println(total_hops)
+    println(ck)
+    << 0
+}

@@ -1,0 +1,186 @@
+@main
+
+// 1BRC-inspired 8-worker parallel CSV weather station aggregator over byte-formatted lines.
+// 64 chunks x 49,152 rows (3,145,728 rows total) of `Sddd;±TT.T\n` generated & parsed per chunk,
+// aggregating min/sum/max/count across 128 weather stations per worker and merging deterministically.
+
+fn worker(job_ch chan int, res_ch chan int) {
+    mod_v := 1000000007
+    n_st := 128
+    rows := 49152
+
+    $st_min := []int{}
+    $st_max := []int{}
+    $st_sum := []int{}
+    $st_cnt := []int{}
+    $s := 0
+    while s < n_st {
+        st_min.push(99999)
+        st_max.push(-99999)
+        st_sum.push(0)
+        st_cnt.push(0)
+        s += 1
+    }
+
+    $line := []int{}
+    $k := 0
+    while k < 16 {
+        line.push(0)
+        k += 1
+    }
+
+    while true {
+        tid := <-job_ch
+        if tid < 0 {
+            <<
+        }
+
+        s = 0
+        while s < n_st {
+            st_min[s] = 99999
+            st_max[s] = -99999
+            st_sum[s] = 0
+            st_cnt[s] = 0
+            s += 1
+        }
+
+        $rng := (tid + 1) * 1000003 + 77777
+        $r := 0
+        while r < rows {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            sid := (rng >> 8) & 127
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            // Temperature in tenths of degC: -49.9 .. +49.9 -> -499 .. +499
+            t_val := (rng % 999) - 499
+
+            // Format `Sddd;[-]dd.d\n` into byte buffer `line`
+            $slen := 0
+            line[0] = 83 // 'S'
+            line[1] = 48 + (sid / 100)
+            line[2] = 48 + ((sid / 10) % 10)
+            line[3] = 48 + (sid % 10)
+            line[4] = 59 // ';'
+            slen = 5
+            $tv := t_val
+            if tv < 0 {
+                line[slen] = 45 // '-'
+                slen += 1
+                tv = 0 - tv
+            }
+            whole := tv / 10
+            frac := tv % 10
+            if whole >= 10 {
+                line[slen] = 48 + (whole / 10)
+                slen += 1
+            }
+            line[slen] = 48 + (whole % 10)
+            line[slen + 1] = 46 // '.'
+            line[slen + 2] = 48 + frac
+            line[slen + 3] = 10 // '\n'
+            slen += 4
+
+            // Parse back station index and tenths integer from raw ASCII bytes
+            $pos := 1
+            $psid := 0
+            while line[pos] != 59 {
+                psid = psid * 10 + (line[pos] - 48)
+                pos += 1
+            }
+            pos += 1
+            $neg := 0
+            if line[pos] == 45 {
+                neg = 1
+                pos += 1
+            }
+            $ptemp := 0
+            while line[pos] != 10 {
+                b := line[pos]
+                if b != 46 {
+                    ptemp = ptemp * 10 + (b - 48)
+                }
+                pos += 1
+            }
+            if neg == 1 {
+                ptemp = 0 - ptemp
+            }
+
+            if ptemp < st_min[psid] { st_min[psid] = ptemp }
+            if ptemp > st_max[psid] { st_max[psid] = ptemp }
+            st_sum[psid] += ptemp
+            st_cnt[psid] += 1
+            r += 1
+        }
+
+        $lh := tid + 1
+        s = 0
+        while s < n_st {
+            if st_cnt[s] > 0 {
+                // Keep modulo operands non-negative for cross-language consistency
+                mn_m := ((st_min[s] % mod_v) + mod_v) % mod_v
+                sm_m := ((st_sum[s] % mod_v) + mod_v) % mod_v
+                mx_m := ((st_max[s] % mod_v) + mod_v) % mod_v
+                lh = (lh * 131 + mn_m + sm_m * 3 + mx_m * 7 + st_cnt[s] * 13) % mod_v
+            }
+            s += 1
+        }
+        res_ch <- (lh * 128 + tid)
+    }
+}
+
+fn main() int {
+    mod_v := 1000000007
+    n_workers := 8
+    n_chunks := 64
+
+    $job_chs := []chan int{}
+    $w := 0
+    while w < n_workers {
+        job_chs.push(chan int{cap: 16})
+        w += 1
+    }
+    res_ch := chan int{cap: 64}
+
+    w = 0
+    while w < n_workers {
+        xu worker(job_chs[w], res_ch)
+        w += 1
+    }
+
+    $tid := 0
+    while tid < n_chunks {
+        job_chs[tid & 7] <- tid
+        tid += 1
+    }
+    w = 0
+    while w < n_workers {
+        job_chs[w] <- -1
+        w += 1
+    }
+
+    $slot_hash := []int{}
+    tid = 0
+    while tid < n_chunks {
+        slot_hash.push(0)
+        tid += 1
+    }
+
+    $done_cnt := 0
+    while done_cnt < n_chunks {
+        packed := <-res_ch
+        rtid := packed & 127
+        rlh := packed >> 7
+        slot_hash[rtid] = rlh
+        done_cnt += 1
+    }
+
+    $ck := 0
+    tid = 0
+    while tid < n_chunks {
+        ck = (ck * 31 + slot_hash[tid]) % mod_v
+        tid += 1
+    }
+
+    println(n_chunks * 49152)
+    println(ck)
+    << 0
+}

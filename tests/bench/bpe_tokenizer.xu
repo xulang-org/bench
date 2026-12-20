@@ -1,0 +1,279 @@
+@main
+
+fn main() int {
+    mod_v := 1000000007
+    n_rules := 64
+    vocab := 256 + n_rules
+
+    // Build deterministic 64-rule BPE merge table (256..319).
+    // First 32 rules merge common ASCII pairs, next 32 merge higher tokens.
+    $left_tok := []int{}
+    $right_tok := []int{}
+    $i := 0
+    while i < n_rules {
+        left_tok.push(0)
+        right_tok.push(0)
+        i += 1
+    }
+
+    // Seed common bigrams + deterministic pseudo-random higher-order pairs.
+    $seeds_l := []int{}
+    seeds_l.push(116)
+    seeds_l.push(101)
+    seeds_l.push(105)
+    seeds_l.push(97)
+    seeds_l.push(111)
+    seeds_l.push(114)
+    seeds_l.push(101)
+    seeds_l.push(115)
+    seeds_l.push(116)
+    seeds_l.push(97)
+    seeds_l.push(105)
+    seeds_l.push(111)
+    seeds_l.push(100)
+    seeds_l.push(110)
+    seeds_l.push(108)
+    seeds_l.push(99)
+    seeds_l.push(112)
+    seeds_l.push(109)
+    seeds_l.push(102)
+    seeds_l.push(103)
+    seeds_l.push(117)
+    seeds_l.push(118)
+    seeds_l.push(119)
+    seeds_l.push(121)
+    seeds_l.push(32)
+    seeds_l.push(44)
+    seeds_l.push(46)
+    seeds_l.push(58)
+    seeds_l.push(48)
+    seeds_l.push(49)
+    seeds_l.push(50)
+    seeds_l.push(61)
+
+    $seeds_r := []int{}
+    seeds_r.push(104)
+    seeds_r.push(32)
+    seeds_r.push(110)
+    seeds_r.push(110)
+    seeds_r.push(110)
+    seeds_r.push(101)
+    seeds_r.push(114)
+    seeds_r.push(32)
+    seeds_r.push(105)
+    seeds_r.push(116)
+    seeds_r.push(115)
+    seeds_r.push(114)
+    seeds_r.push(32)
+    seeds_r.push(100)
+    seeds_r.push(101)
+    seeds_r.push(111)
+    seeds_r.push(114)
+    seeds_r.push(97)
+    seeds_r.push(111)
+    seeds_r.push(101)
+    seeds_r.push(115)
+    seeds_r.push(101)
+    seeds_r.push(104)
+    seeds_r.push(32)
+    seeds_r.push(116)
+    seeds_r.push(32)
+    seeds_r.push(32)
+    seeds_r.push(32)
+    seeds_r.push(48)
+    seeds_r.push(48)
+    seeds_r.push(48)
+    seeds_r.push(32)
+    $pair_rank := []int{}
+    i = 0
+    while i < vocab * vocab {
+        pair_rank.push(-1)
+        i += 1
+    }
+
+    $rng := 13572468
+    i = 0
+    while i < n_rules {
+        $l := 0
+        $r := 0
+        if i < 32 {
+            l = seeds_l[i]
+            r = seeds_r[i]
+        } else {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            l = 256 + (rng % i)
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            if (rng & 1) == 0 {
+                r = 97 + ((rng >> 4) % 26)
+            } else {
+                r = 256 + ((rng >> 4) % i)
+            }
+        }
+        // Ensure unique pair in pair_rank table
+        while pair_rank[l * vocab + r] != -1 {
+            r = (r + 1) % (256 + i)
+            if r < 32 {
+                r = 32
+            }
+        }
+        left_tok[i] = l
+        right_tok[i] = r
+        pair_rank[l * vocab + r] = i
+        i += 1
+    }
+
+    // Generate 2048-byte deterministic English-like + structured corpus
+    n_bytes := 2048
+    $corpus := []int{}
+    i = 0
+    while i < n_bytes {
+        corpus.push(0)
+        i += 1
+    }
+    words_str := "the internet and one resting for compiler data : 001020, state. "
+    $words := []int{}
+    i = 0
+    while i < 64 {
+        words.push(words_str[i] & 255)
+        i += 1
+    }
+    i = 0
+    while i < n_bytes {
+        rng = (rng * 1103515245 + 12345) & 2147483647
+        if (rng % 5) != 0 {
+            corpus[i] = words[i & 63]
+        } else {
+            corpus[i] = 97 + ((rng >> 8) % 26)
+        }
+        i += 1
+    }
+
+    $buf := []int{}
+    $next_buf := []int{}
+    $dec := []int{}
+    $stk := []int{}
+    i = 0
+    while i < n_bytes {
+        buf.push(0)
+        next_buf.push(0)
+        dec.push(0)
+        stk.push(0)
+        i += 1
+    }
+
+    $total_tokens := 0
+    $ck := 0
+    rounds := 120
+    $rep := 0
+    while rep < rounds {
+        // Prepare slightly mutated copy per round
+        i = 0
+        while i < n_bytes {
+            $b := corpus[(i + rep * 17) & (n_bytes - 1)]
+            if (i & 31) == 0 {
+                b = 97 + ((b + rep) % 26)
+            }
+            buf[i] = b
+            i += 1
+        }
+        $blen := n_bytes
+
+        // Iterative BPE merging
+        while blen >= 2 {
+            $best_rank := 999999
+            $best_l := -1
+            $best_r := -1
+            i = 0
+            while i < blen - 1 {
+                rk := pair_rank[buf[i] * vocab + buf[i + 1]]
+                if rk >= 0 && rk < best_rank {
+                    best_rank = rk
+                    best_l = buf[i]
+                    best_r = buf[i + 1]
+                }
+                i += 1
+            }
+            if best_rank == 999999 {
+                <-
+            }
+            merged := 256 + best_rank
+            $nlen := 0
+            i = 0
+            while i < blen {
+                if i + 1 < blen && buf[i] == best_l && buf[i + 1] == best_r {
+                    next_buf[nlen] = merged
+                    nlen += 1
+                    i += 2
+                } else {
+                    next_buf[nlen] = buf[i]
+                    nlen += 1
+                    i += 1
+                }
+            }
+            i = 0
+            while i < nlen {
+                buf[i] = next_buf[i]
+                i += 1
+            }
+            blen = nlen
+        }
+
+        total_tokens += blen
+
+        // Decode tokens back to bytes and verify lossless equality
+        $dlen := 0
+        i = 0
+        while i < blen {
+            $sp := 1
+            stk[0] = buf[i]
+            while sp > 0 {
+                sp -= 1
+                t := stk[sp]
+                if t < 256 {
+                    dec[dlen] = t
+                    dlen += 1
+                } else {
+                    ri := t - 256
+                    stk[sp] = right_tok[ri]
+                    stk[sp + 1] = left_tok[ri]
+                    sp += 2
+                }
+            }
+            i += 1
+        }
+
+        if dlen != n_bytes {
+            println(-1)
+            << 1
+        }
+        $round_ok := 1
+        i = 0
+        while i < n_bytes {
+            $orig := corpus[(i + rep * 17) & (n_bytes - 1)]
+            if (i & 31) == 0 {
+                orig = 97 + ((orig + rep) % 26)
+            }
+            if dec[i] != orig {
+                round_ok = 0
+            }
+            i += 1
+        }
+        if round_ok == 0 {
+            println(-2)
+            << 1
+        }
+
+        $h := blen
+        i = 0
+        while i < blen {
+            h = (h * 131 + buf[i]) % mod_v
+            i += 1
+        }
+        ck = (ck * 31 + h) % mod_v
+        rep += 1
+    }
+
+    println(total_tokens)
+    println(ck)
+    << 0
+}

@@ -1,0 +1,172 @@
+@main
+
+#errors
+
+// Benchmarks Game fasta (single-thread). Default N = 2500000.
+// verify N=1000 vs golden/fasta-output.txt
+// Same LCG and Acid tables as cross/fasta.c. Output is a 64KiB chunk
+// buffer flushed with os_fd_write, matching FILE* / bufio — not one
+// giant string.
+
+const WIDTH = 60
+const IM = 139968
+const IA = 3877
+const IC = 29573
+const BUF_CAP = 65536
+
+fn arg_n() int {
+    a := args()
+    if a.len > 1 {
+        $n := 0
+        $i := 0
+        s := a[1]
+        while i < s.len {
+            c := s[i] & 255
+            if c < 48 {
+                << 2500000
+            }
+            if c > 57 {
+                << 2500000
+            }
+            n = n * 10 + (c - 48)
+            i += 1
+        }
+        << n
+    }
+    << 2500000
+}
+
+fn min_i(a int, b int) int {
+    if a < b {
+        << a
+    }
+    << b
+}
+
+struct Out {
+    pub buf string
+}
+
+fn flush(o $&Out) {
+    if o.buf.len == 0 {
+        <<
+    }
+    os_fd_write(1, o.buf) >>> (err) {
+        <<< 1
+    }
+    o.buf = ""
+}
+
+fn put_byte(o $&Out, c int) {
+    r := $&o.buf
+    r.push_byte(c & 255)
+    if o.buf.len >= BUF_CAP {
+        flush(o)
+    }
+}
+
+fn put_str(o $&Out, s string) {
+    $i := 0
+    while i < s.len {
+        put_byte(o, s[i])
+        i += 1
+    }
+}
+
+fn repeat_fasta(alu string, count0 int, o $&Out) {
+    $count := count0
+    $pos := 0
+    alen := alu.len
+    while count > 0 {
+        line_n := min_i(WIDTH, count)
+        $i := 0
+        while i < line_n {
+            put_byte(o, alu[pos])
+            pos += 1
+            if pos >= alen {
+                pos = 0
+            }
+            i += 1
+        }
+        put_byte(o, 10)
+        count -= line_n
+    }
+}
+
+struct Acid {
+    p f64
+    c int
+}
+
+fn accumulate(g $&[]Acid) {
+    $i := 1
+    while i < g.len {
+        g[i].p = g[i].p + g[i - 1].p
+        i += 1
+    }
+}
+
+fn random_fasta(g &[]Acid, count0 int, seed0 int, o $&Out) int {
+    $seed := seed0
+    $count := count0
+    glen := g.len
+    while count > 0 {
+        line_n := min_i(WIDTH, count)
+        $j := 0
+        while j < line_n {
+            seed = (seed * IA + IC) % IM
+            r := f64(seed) / f64(IM)
+            $k := 0
+            while k < glen {
+                if g[k].p >= r {
+                    put_byte(o, g[k].c)
+                    k = glen
+                } else {
+                    k += 1
+                }
+            }
+            j += 1
+        }
+        put_byte(o, 10)
+        count -= line_n
+    }
+    << seed
+}
+
+fn main() int {
+    n := arg_n()
+    alu := "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
+    $iub := []Acid{}
+    iub.push(Acid{p: 0.27, c: 97})
+    iub.push(Acid{p: 0.12, c: 99})
+    iub.push(Acid{p: 0.12, c: 103})
+    iub.push(Acid{p: 0.27, c: 116})
+    iub.push(Acid{p: 0.02, c: 66})
+    iub.push(Acid{p: 0.02, c: 68})
+    iub.push(Acid{p: 0.02, c: 72})
+    iub.push(Acid{p: 0.02, c: 75})
+    iub.push(Acid{p: 0.02, c: 77})
+    iub.push(Acid{p: 0.02, c: 78})
+    iub.push(Acid{p: 0.02, c: 82})
+    iub.push(Acid{p: 0.02, c: 83})
+    iub.push(Acid{p: 0.02, c: 86})
+    iub.push(Acid{p: 0.02, c: 87})
+    iub.push(Acid{p: 0.02, c: 89})
+    $hs := []Acid{}
+    hs.push(Acid{p: 0.3029549426680, c: 97})
+    hs.push(Acid{p: 0.1979883004921, c: 99})
+    hs.push(Acid{p: 0.1975473066391, c: 103})
+    hs.push(Acid{p: 0.3015094502008, c: 116})
+    accumulate($&iub)
+    accumulate($&hs)
+    $seed := 42
+    $o := Out{buf: ""}
+    put_str($&o, ">ONE Homo sapiens alu\n")
+    repeat_fasta(alu, 2 * n, $&o)
+    put_str($&o, ">TWO IUB ambiguity codes\n")
+    seed = random_fasta(&iub, 3 * n, seed, $&o)
+    put_str($&o, ">THREE Homo sapiens frequency\n")
+    seed = random_fasta(&hs, 5 * n, seed, $&o)
+    flush($&o)
+    << 0
+}

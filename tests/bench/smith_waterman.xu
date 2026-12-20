@@ -1,0 +1,118 @@
+@main
+
+// Gotoh affine-gap Smith-Waterman local DNA sequence alignment.
+// Rolling H/E/F DP rows, match=+3, mismatch=-2, gap_open=-5, gap_ext=-1.
+// 120 synthetic mutated DNA read pairs of length 256 x 256.
+
+fn main() int {
+    mod_v := 1000000007
+    n_pairs := 120
+    seq_len := 256
+    match_s := 3
+    mismatch_s := -2
+    gap_open := -5
+    gap_ext := -1
+
+    $seq_a := []int{}
+    $seq_b := []int{}
+    $h_prev := []int{}
+    $h_curr := []int{}
+    $e_row := []int{}
+    $i := 0
+    while i < seq_len {
+        seq_a.push(0)
+        seq_b.push(0)
+        i += 1
+    }
+    i = 0
+    while i <= seq_len {
+        h_prev.push(0)
+        h_curr.push(0)
+        e_row.push(-1000000)
+        i += 1
+    }
+
+    $rng := 192837465
+    $total_best := 0
+    $ck := 0
+    $pair := 0
+    while pair < n_pairs {
+        i = 0
+        while i < seq_len {
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            b := (rng >> 8) & 3
+            seq_a[i] = b
+            rng = (rng * 1103515245 + 12345) & 2147483647
+            if (rng % 5) == 0 {
+                seq_b[i] = (b + 1 + ((rng >> 4) % 3)) & 3
+            } else {
+                seq_b[i] = b
+            }
+            i += 1
+        }
+
+        i = 0
+        while i <= seq_len {
+            h_prev[i] = 0
+            e_row[i] = -1000000
+            i += 1
+        }
+
+        $best_score := 0
+        $best_end_i := 0
+        $best_end_j := 0
+
+        $r := 1
+        while r <= seq_len {
+            ai := seq_a[r - 1]
+            h_curr[0] = 0
+            $f := -1000000
+            $c := 1
+            while c <= seq_len {
+                bj := seq_b[c - 1]
+                $sub := mismatch_s
+                if ai == bj { sub = match_s }
+
+                // E = max(H_prev[c] + gap_open, E_prev[c] + gap_ext)
+                e1 := h_prev[c] + gap_open
+                e2 := e_row[c] + gap_ext
+                $ev := e1
+                if e2 > ev { ev = e2 }
+                e_row[c] = ev
+
+                // F = max(H_curr[c-1] + gap_open, F + gap_ext)
+                f1 := h_curr[c - 1] + gap_open
+                f2 := f + gap_ext
+                f = f1
+                if f2 > f { f = f2 }
+
+                $hv := h_prev[c - 1] + sub
+                if ev > hv { hv = ev }
+                if f > hv { hv = f }
+                if hv < 0 { hv = 0 }
+                h_curr[c] = hv
+
+                if hv > best_score {
+                    best_score = hv
+                    best_end_i = r
+                    best_end_j = c
+                }
+                c += 1
+            }
+            c = 0
+            while c <= seq_len {
+                h_prev[c] = h_curr[c]
+                c += 1
+            }
+            r += 1
+        }
+
+        total_best += best_score
+        ck = (ck * 31 + best_score * 17 + best_end_i * 7 + best_end_j) % mod_v
+        pair += 1
+    }
+
+    println(total_best)
+    println(ck)
+    << 0
+}
