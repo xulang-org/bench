@@ -115,7 +115,7 @@ RSS 描述目标进程本身，不合计子进程；原生负载只允许一次 
 
 ## 许可
 
-本仓库自有工具、负载与对照实现采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（禁止 Anthropic/Claude 使用、训练、评估及查阅）。第三方材料保留
+本仓库自有工具、负载与对照实现采用 [Xu Commercial License 1.0](LICENSE) 商业授权协议（个人学习、非商业与评估用途免费；任何商业、企业、生产环境使用及 AI/ML 训练与数据挖掘均需获取书面商业授权，详见 [xulang.org](https://xulang.org)）。第三方材料保留
 其原有版权与许可；Benchmarks Game 金标输出的来源、校验值和上游许可见
 [golden 说明](tests/bench/game/golden/README.md)。
 

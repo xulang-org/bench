@@ -16,7 +16,7 @@
 
 ## 上游许可
 
-这些第三方输出保留上游许可，不由仓库根 MIT 许可证重新授权。
+这些第三方输出保留上游许可，不由仓库根商业授权协议重新授权。
 以下文本来自官方 [Revised BSD license](https://benchmarksgame-team.pages.debian.net/benchmarksgame/license.html)
 页面（2026-10-27 核对），保留上游版权年份和条款。
 

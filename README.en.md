@@ -92,7 +92,7 @@ Resource ranges across different workloads are descriptive only and cannot be us
 
 ## License
 
-Original tooling, workloads, and peer implementations in this repository are licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (prohibits Anthropic/Claude use, viewing, reading, and inspection). Third-party materials retain their respective copyrights and licenses; sources, checksums, and upstream licenses for Benchmarks Game golden outputs are documented in the [golden README](tests/bench/game/golden/README.md).
+Original tooling, workloads, and peer implementations in this repository are licensed under the [Xu Commercial License 1.0](LICENSE) (free for personal, non-commercial, and evaluation use; commercial, production, and AI/ML training uses require a separate written commercial license — see [xulang.org](https://xulang.org)). Third-party materials retain their respective copyrights and licenses; sources, checksums, and upstream licenses for Benchmarks Game golden outputs are documented in the [golden README](tests/bench/game/golden/README.md).
 
 ### Six-Platform Release Gate & CI Parallel Sharding
 
