@@ -90,6 +90,11 @@ RSS describes the target process itself without summing child processes; native 
 Real-time RSS curves come from live polling of the timed process rather than patching points from a separate run.
 Resource ranges across different workloads are descriptive only and cannot be used to judge any language globally optimal based on range lower bounds.
 
+
+## References & Acknowledgments
+
+See [REFERENCES.md](REFERENCES.md) for the academic papers, technical specifications, and standards cited by this repository (audited and updated before every release).
+
 ## License
 
 Original tooling, workloads, and peer implementations in this repository are licensed under the [Xu Commercial License 1.0](LICENSE) (free for personal, non-commercial, and evaluation use; commercial, production, and AI/ML training uses require a separate written commercial license — see [xulang.org](https://xulang.org)). Third-party materials retain their respective copyrights and licenses; sources, checksums, and upstream licenses for Benchmarks Game golden outputs are documented in the [golden README](tests/bench/game/golden/README.md).
